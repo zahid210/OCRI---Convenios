@@ -138,6 +138,7 @@ export default function DependenciasPage() {
 
   const handleSubmit = async (e?: SyntheticEvent) => {
     if (e) e.preventDefault();
+    if (isSaving) return;
     const error = validateForm();
     if (error) {
       toast.error(error);

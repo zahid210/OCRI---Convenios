@@ -2250,6 +2250,19 @@ export class ProcessService {
             }
           }
 
+          const STAGE_1_DOC_CODES = new Set([
+            'DICTAMEN',
+            'DOCUMENTO_DE_ORIGEN',
+            'PROPUESTA_CONVENIO',
+            'PROPUESTA_CONVENIO_FIRMA',
+            'INFORME_TECNICO_OCRI',
+            'EXPEDIENTE_TECNICO',
+            'OFICIO_RESPUESTA_RECTORADO',
+          ]);
+          const docStage = STAGE_1_DOC_CODES.has(docType.code)
+            ? 'ETAPA_1_PROPUESTA'
+            : agreement.stage;
+
           const doc = await tx.documents.create({
             data: {
               agreements: { connect: { id: BigInt(agreementId) } },
@@ -2259,7 +2272,7 @@ export class ProcessService {
               extension: originalName.split('.').pop()?.slice(0, 10) ?? 'pdf',
               document_types: { connect: { id: docType.id } },
               direction: (dto.direction as never) ?? docType.direction,
-              stage: agreement.stage,
+              stage: docStage,
               uploaded_by:
                 userId != null
                   ? { connect: { id: BigInt(userId) } }
@@ -2274,7 +2287,7 @@ export class ProcessService {
             'DOCUMENTO_SUBIDO',
             `Se incorporó al expediente el documento "${docType.name}".`,
             { actorUserId: userId },
-            agreement.stage,
+            docStage,
             tx,
           );
 

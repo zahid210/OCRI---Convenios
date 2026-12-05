@@ -1353,9 +1353,17 @@ export class DeliverablesService {
       .filter(Boolean);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.deliverables.delete({
-        where: { id: deliverable.id },
+      const deleted = await tx.deliverables.deleteMany({
+        where: {
+          id: deliverable.id,
+          status: { not: 'REGISTRADO' },
+        },
       });
+      if (deleted.count === 0) {
+        throw new BadRequestException(
+          'No se puede eliminar un informe que ya fue aprobado y registrado.',
+        );
+      }
 
       await this.logEvent(
         tx,

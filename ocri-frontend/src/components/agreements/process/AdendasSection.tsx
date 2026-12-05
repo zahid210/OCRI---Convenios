@@ -424,7 +424,12 @@ export default function AdendasSection({
                               )
                             }
                             extraBadge={
-                              req.status !== "CANCELADA" ? (
+                              isOpen &&
+                              req.status !== "CANCELADA" &&
+                              !(
+                                req.status === "VALIDADA" &&
+                                Boolean(req.response_date)
+                              ) ? (
                                 <TemporalBadge
                                   dueAt={req.due_at}
                                   warningDays={3}

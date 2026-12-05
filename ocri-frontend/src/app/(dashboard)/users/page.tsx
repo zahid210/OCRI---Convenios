@@ -126,6 +126,7 @@ export default function UsersPage() {
 
   const handleSubmit = async (e: SyntheticEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!editingUser || form.password) {
       if (!PASSWORD_POLICY_RE.test(form.password)) {
         toast.warning(
@@ -386,13 +387,13 @@ export default function UsersPage() {
                         </span>
                       </td>
 
-                      <td className="py-4 text-center">
+                      <td className="py-4 px-3 sm:px-4 text-center">
                         <span className="inline-flex items-center px-2 py-1 text-xs font-semibold bg-green-50 text-green-700 border border-green-200">
                           Activo
                         </span>
                       </td>
 
-                      <td className="py-4 pr-10">
+                      <td className="py-4 pl-3 pr-4 sm:pr-10 whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"

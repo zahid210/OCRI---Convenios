@@ -95,6 +95,7 @@ export default function InstitutionModal({
 
   const handleSubmit = async (e: SyntheticEvent) => {
     e.preventDefault();
+    if (loading) return;
     const finalCountry = isCustomCountry
       ? customCountry.trim().toUpperCase()
       : selectedCountry;

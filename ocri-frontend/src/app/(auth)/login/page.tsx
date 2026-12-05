@@ -29,6 +29,7 @@ export default function LoginPage() {
 
     const handleSubmit = async (e: SyntheticEvent) => {
         e.preventDefault();
+        if (loading) return;
         setError(null);
         setLoading(true);
 

@@ -142,13 +142,17 @@ export class AgreementsService {
         include: agreementIncludes,
       });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new ConflictException(
-          'El código de resolución ya está registrado en otro convenio.',
-        );
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          throw new ConflictException(
+            'El código de resolución ya está registrado en otro convenio.',
+          );
+        }
+        if (error.code === 'P2025') {
+          throw new NotFoundException(
+            'La institución o tipo de convenio seleccionado no existe.',
+          );
+        }
       }
       throw error;
     }

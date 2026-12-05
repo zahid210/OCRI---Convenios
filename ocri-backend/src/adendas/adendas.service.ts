@@ -311,6 +311,21 @@ export class AdendasService {
 
     const addedCount = await this.prisma
       .$transaction(async (tx) => {
+        const fresh = await tx.adendas.findUnique({
+          where: { id: adenda.id },
+          include: { agreements: { select: { process_status: true } } },
+        });
+        if (!fresh || fresh.status !== 'EN_OPINIONES') {
+          throw new BadRequestException(
+            'Solo se pueden agregar solicitudes de opinión mientras la adenda está EN_OPINIONES.',
+          );
+        }
+        if (fresh.agreements.process_status !== 'EN_SEGUIMIENTO') {
+          throw new BadRequestException(
+            `El convenio debe estar EN_SEGUIMIENTO para gestionar adendas. Estado actual: ${fresh.agreements.process_status}`,
+          );
+        }
+
         const existing = await tx.opinion_requests.findMany({
           where: {
             adenda_id: adenda.id,

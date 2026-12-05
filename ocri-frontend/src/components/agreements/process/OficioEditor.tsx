@@ -310,10 +310,8 @@ export default function OficioEditor({ initialHtml, css, onChange }: Props) {
     [css],
   );
 
-  const scaleRef = useRef(scale);
   const onChangeRef = useRef(onChange);
   useEffect(() => {
-    scaleRef.current = scale;
     onChangeRef.current = onChange;
   });
 
@@ -327,11 +325,10 @@ export default function OficioEditor({ initialHtml, css, onChange }: Props) {
     const caret = sel.getRangeAt(0).getBoundingClientRect();
     if (caret.height === 0 && caret.width === 0 && caret.top === 0) return;
     const area = scroller.getBoundingClientRect();
-    const s = scaleRef.current || 1;
     if (caret.bottom > area.bottom) {
-      scroller.scrollTop += (caret.bottom - area.bottom) / s;
+      scroller.scrollTop += caret.bottom - area.bottom;
     } else if (caret.top < area.top) {
-      scroller.scrollTop -= (area.top - caret.top) / s;
+      scroller.scrollTop -= area.top - caret.top;
     }
   }, []);
 

@@ -332,6 +332,7 @@ export default function CreatePropuestaPage() {
 
   const handleSaveInstitution = async (e: SyntheticEvent) => {
     e.preventDefault();
+    if (savingInst) return;
 
     if (selectedExisting) {
       applyInstitution(selectedExisting);
@@ -374,6 +375,7 @@ export default function CreatePropuestaPage() {
 
   const handleSubmit = async (e: SyntheticEvent) => {
     e.preventDefault();
+    if (saving) return;
 
     if (
       !institutionId ||
