@@ -541,11 +541,14 @@ export class DeliverablesService {
     const relPath = await storeUploadedDocument(
       this.storage,
       file,
-      deliverable.agreements?.tramite_code ?? '',
+      deliverable.agreements?.tramite_code ?? null,
       deliverable.agreements?.created_at ?? null,
-      previousDocs.length > 0
-        ? { ignorePaths: previousDocs.map((d) => d.file_path) }
-        : undefined,
+      {
+        agreementId: deliverable.agreement_id,
+        ...(previousDocs.length > 0
+          ? { ignorePaths: previousDocs.map((d) => d.file_path) }
+          : {}),
+      },
     );
 
     const doc = await this.prisma
@@ -878,9 +881,12 @@ export class DeliverablesService {
         const relPath = await storeUploadedDocument(
           this.storage,
           file,
-          deliverable.agreements?.tramite_code ?? '',
+          deliverable.agreements?.tramite_code ?? null,
           deliverable.agreements?.created_at ?? null,
-          ignorePaths.length > 0 ? { ignorePaths } : undefined,
+          {
+            agreementId: deliverable.agreement_id,
+            ...(ignorePaths.length > 0 ? { ignorePaths } : {}),
+          },
         );
         uploadedEntries.push({ relPath, originalName });
       }

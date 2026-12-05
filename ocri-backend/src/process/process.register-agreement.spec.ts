@@ -1,0 +1,204 @@
+import { ConflictException } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { ProcessService } from './process.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { AppConfigService } from '../app-config/app-config.service';
+import { PdfMergerService } from '../common/pdf-merger.service';
+import { StorageService } from '../common/storage/storage.service';
+
+describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3', () => {
+  let service: ProcessService;
+  let copyRel: jest.Mock;
+  let putUnique: jest.Mock;
+  let removeRel: jest.Mock;
+  let removePrefix: jest.Mock;
+  let docUpdate: jest.Mock;
+  let agreementUpdate: jest.Mock;
+  let txFindFirst: jest.Mock;
+
+  const baseAgreement = {
+    id: 42n,
+    tramite_code: null as string | null,
+    resolution_number: null as string | null,
+    title: 'CONVENIO DE PRUEBA',
+    process_status: 'SUSCRITO',
+    validity_status: 'PENDIENTE',
+    stage: 'ETAPA_2_REGISTRO',
+    created_at: new Date('2026-05-10T12:00:00Z'),
+  };
+
+  const proposalDocs = [
+    { id: 101n, file_path: 'propuestas/2026/propuesta-42/dictamen.pdf' },
+    {
+      id: 102n,
+      file_path: 'propuestas/2026/propuesta-42/opiniones/OAJ/oficio.pdf',
+    },
+  ];
+
+  const signedFile = {
+    originalname: 'convenio-firmado.pdf',
+    buffer: Buffer.from('%PDF-1.4 signed'),
+  };
+
+  beforeEach(async () => {
+    copyRel = jest.fn(() => Promise.resolve());
+    putUnique = jest.fn((dir: string, filename: string) =>
+      Promise.resolve(`${dir}/${filename}`),
+    );
+    removeRel = jest.fn(() => Promise.resolve());
+    removePrefix = jest.fn(() => Promise.resolve());
+    docUpdate = jest.fn(() => Promise.resolve({}));
+    agreementUpdate = jest.fn(() => Promise.resolve(baseAgreement));
+    txFindFirst = jest.fn(() => Promise.resolve(null));
+
+    const tx = {
+      agreements: {
+        findFirst: txFindFirst,
+        findUnique: jest.fn(() => Promise.resolve(baseAgreement)),
+        update: agreementUpdate,
+      },
+      documents: {
+        update: docUpdate,
+        create: jest.fn(() => Promise.resolve({ id: 200n })),
+      },
+      document_types: {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ id: 5n, name: 'Convenio Firmado Escaneado' }),
+        ),
+      },
+      agreement_responsables: {
+        deleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
+        create: jest.fn(() => Promise.resolve({ id: 1n })),
+      },
+      deliverables: {
+        create: jest.fn(() => Promise.resolve({ id: 1n })),
+      },
+      process_events: {
+        create: jest.fn(() => Promise.resolve({ id: 1n })),
+      },
+    };
+
+    const prisma = {
+      agreements: {
+        findUnique: jest.fn(() => Promise.resolve(baseAgreement)),
+        findFirst: jest.fn(() => Promise.resolve(null)),
+      },
+      documents: {
+        findMany: jest.fn(() => Promise.resolve(proposalDocs)),
+      },
+      $transaction: jest.fn(
+        (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
+      ),
+    };
+
+    const module = await Test.createTestingModule({
+      providers: [
+        ProcessService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AppConfigService, useValue: {} },
+        { provide: PdfMergerService, useValue: {} },
+        {
+          provide: StorageService,
+          useValue: { copyRel, putUnique, removeRel, removePrefix },
+        },
+      ],
+    }).compile();
+
+    service = module.get(ProcessService);
+  });
+
+  it('guarda tramite_code y resolution_number, mueve archivos a {año}/{código} y elimina la carpeta de propuesta', async () => {
+    const result = await service.registerAgreement(
+      42,
+      {
+        resolution_number: '007-2026',
+        start_date: '2026-06-01',
+        end_date: '2027-06-01',
+        responsables: [{ name: 'Juan Pérez', side: 'UNCP' }],
+      },
+      signedFile,
+      1,
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        tramite_code: '007-2026',
+        resolution_number: '007-2026',
+        process_status: 'REGISTRADO',
+      }),
+    );
+
+    // 1. Copia todos los documentos previos preservando subcarpetas
+    expect(copyRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/dictamen.pdf',
+      '2026/007-2026/dictamen.pdf',
+    );
+    expect(copyRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/opiniones/OAJ/oficio.pdf',
+      '2026/007-2026/opiniones/OAJ/oficio.pdf',
+    );
+
+    // 2. Sube el convenio firmado directo a 2026/007-2026
+    expect(putUnique).toHaveBeenCalledWith(
+      '2026/007-2026',
+      'convenio-firmado.pdf',
+      signedFile.buffer,
+    );
+
+    // 3. Actualiza file_path en BD y asigna tramite_code + resolution_number
+    const docUpdateCalls = docUpdate.mock.calls as Array<
+      [{ where: { id: bigint }; data: { file_path: string } }]
+    >;
+    expect(docUpdateCalls[0][0].where.id).toBe(101n);
+    expect(docUpdateCalls[0][0].data.file_path).toBe(
+      '2026/007-2026/dictamen.pdf',
+    );
+    expect(docUpdateCalls[1][0].where.id).toBe(102n);
+    expect(docUpdateCalls[1][0].data.file_path).toBe(
+      '2026/007-2026/opiniones/OAJ/oficio.pdf',
+    );
+    const agreementUpdateCalls = agreementUpdate.mock.calls as Array<
+      [{ data: { tramite_code?: string; resolution_number?: string } }]
+    >;
+    expect(agreementUpdateCalls[0][0].data.tramite_code).toBe('007-2026');
+    expect(agreementUpdateCalls[0][0].data.resolution_number).toBe('007-2026');
+
+    // 4. Elimina los archivos viejos y purga la carpeta completa de la propuesta
+    expect(removeRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/dictamen.pdf',
+    );
+    expect(removeRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/opiniones/OAJ/oficio.pdf',
+    );
+    expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/propuesta-42');
+  });
+
+  it('revierte las copias en {año}/{código} y conserva propuestas/ si la transacción falla', async () => {
+    txFindFirst.mockResolvedValueOnce({ id: 99n });
+
+    await expect(
+      service.registerAgreement(
+        42,
+        {
+          resolution_number: '007-2026',
+          start_date: '2026-06-01',
+          end_date: '2027-06-01',
+          responsables: [{ name: 'Juan Pérez', side: 'UNCP' }],
+        },
+        signedFile,
+        1,
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    // Purga las copias nuevas y el archivo firmado recién subido
+    expect(removeRel).toHaveBeenCalledWith(
+      '2026/007-2026/convenio-firmado.pdf',
+    );
+    expect(removeRel).toHaveBeenCalledWith('2026/007-2026/dictamen.pdf');
+    expect(removeRel).toHaveBeenCalledWith(
+      '2026/007-2026/opiniones/OAJ/oficio.pdf',
+    );
+    // Nunca borra la carpeta original de la propuesta
+    expect(removePrefix).not.toHaveBeenCalled();
+  });
+});

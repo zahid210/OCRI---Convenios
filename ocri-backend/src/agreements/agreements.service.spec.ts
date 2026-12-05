@@ -79,26 +79,22 @@ describe('AgreementsService · getExpirationTracking (confinamiento B6-9)', () =
   });
 });
 
-describe('AgreementsService · autogeneración correlativa de tramite_code (H14)', () => {
+describe('AgreementsService · creación de propuesta sin código (Etapa 1 en propuestas/)', () => {
   let service: AgreementsService;
-  let existingCodes: Array<{ tramite_code: string }>;
   let createdData: Record<string, unknown> | undefined;
+  let putUnique: jest.Mock;
+  let removeRel: jest.Mock;
+  let deleteAgreement: jest.Mock;
 
   beforeEach(async () => {
-    existingCodes = [];
     createdData = undefined;
+    putUnique = jest.fn((dir: string, filename: string) =>
+      Promise.resolve(`${dir}/${filename}`),
+    );
+    removeRel = jest.fn(() => Promise.resolve());
+    deleteAgreement = jest.fn(() => Promise.resolve({ id: 10n }));
 
     const tx = {
-      agreements: {
-        findFirst: jest.fn(() => Promise.resolve(null)),
-        create: jest.fn((args: { data: Record<string, unknown> }) => {
-          createdData = args.data;
-          return Promise.resolve({
-            id: 10n,
-            ...args.data,
-          });
-        }),
-      },
       document_types: {
         findUnique: jest.fn(() =>
           Promise.resolve({ id: 1n, name: 'Dictamen' }),
@@ -114,7 +110,16 @@ describe('AgreementsService · autogeneración correlativa de tramite_code (H14)
 
     const prisma = {
       agreements: {
-        findMany: jest.fn(() => Promise.resolve(existingCodes)),
+        findFirst: jest.fn(() => Promise.resolve(null)),
+        create: jest.fn((args: { data: Record<string, unknown> }) => {
+          createdData = args.data;
+          return Promise.resolve({
+            id: 10n,
+            created_at: new Date('2026-06-15T10:00:00Z'),
+            ...args.data,
+          });
+        }),
+        delete: deleteAgreement,
       },
       $transaction: jest.fn(
         (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
@@ -127,9 +132,7 @@ describe('AgreementsService · autogeneración correlativa de tramite_code (H14)
         { provide: PrismaService, useValue: prisma },
         {
           provide: StorageService,
-          useValue: {
-            putUnique: jest.fn((relPath: string) => Promise.resolve(relPath)),
-          },
+          useValue: { putUnique, removeRel },
         },
       ],
     }).compile();
@@ -137,29 +140,50 @@ describe('AgreementsService · autogeneración correlativa de tramite_code (H14)
     service = module.get(AgreementsService);
   });
 
-  it('genera 001-YYYY cuando no hay propuestas previas en el año actual', async () => {
-    const year = new Date().getFullYear();
-    existingCodes = [];
+  it('crea la propuesta con tramite_code = null y guarda el dictamen en propuestas/{año}/propuesta-{id}/', async () => {
+    const fakePdf = {
+      originalname: 'dictamen.pdf',
+      buffer: Buffer.from('%PDF-1.4 test'),
+    };
 
-    await service.create({
-      title: 'Propuesta nueva',
-      institution_id: 1,
-      agreement_type_id: 1,
-    });
+    await service.create(
+      {
+        title: 'Propuesta nueva',
+        institution_id: 1,
+        agreement_type_id: 1,
+      },
+      { dictamen: [fakePdf] },
+    );
 
-    expect(createdData?.tramite_code).toBe(`001-${year}`);
+    expect(createdData?.tramite_code).toBeNull();
+    expect(putUnique).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-10',
+      'dictamen.pdf',
+      fakePdf.buffer,
+    );
   });
 
-  it('genera el correlativo siguiente (002-YYYY) a partir del mayor del año actual', async () => {
-    const year = new Date().getFullYear();
-    existingCodes = [{ tramite_code: `001-${year}` }];
+  it('revierte la propuesta creada si falla la subida a S3', async () => {
+    putUnique.mockRejectedValueOnce(new Error('S3 offline'));
 
-    await service.create({
-      title: 'Segunda propuesta',
-      institution_id: 1,
-      agreement_type_id: 1,
-    });
+    await expect(
+      service.create(
+        {
+          title: 'Propuesta con fallo S3',
+          institution_id: 1,
+          agreement_type_id: 1,
+        },
+        {
+          dictamen: [
+            {
+              originalname: 'dictamen.pdf',
+              buffer: Buffer.from('%PDF-1.4 test'),
+            },
+          ],
+        },
+      ),
+    ).rejects.toThrow('S3 offline');
 
-    expect(createdData?.tramite_code).toBe(`002-${year}`);
+    expect(deleteAgreement).toHaveBeenCalledWith({ where: { id: 10n } });
   });
 });

@@ -37,21 +37,17 @@ interface RegistrarConvenioPayload {
 }
 
 interface RegistrarConvenioModalProps {
-  tramiteCode?: string | null;
   onRegister: (payload: RegistrarConvenioPayload, file: File) => Promise<void>;
   onCancel: () => void;
 }
 
 export default function RegistrarConvenioModal({
-  tramiteCode,
   onRegister,
   onCancel,
 }: RegistrarConvenioModalProps) {
   const toast = useToast();
 
-  const [resolutionNumber, setResolutionNumber] = useState(
-    tramiteCode ?? "",
-  );
+  const [resolutionNumber, setResolutionNumber] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -62,7 +58,11 @@ export default function RegistrarConvenioModal({
 
   const validResponsables = responsables.filter((r) => r.name.trim());
   const canSubmit = Boolean(
-    startDate && endDate && file && validResponsables.length > 0,
+    resolutionNumber.trim() &&
+      startDate &&
+      endDate &&
+      file &&
+      validResponsables.length > 0,
   );
 
   const updateResponsable = (
@@ -75,8 +75,8 @@ export default function RegistrarConvenioModal({
   };
 
   const handleSubmit = async () => {
-    if (!resolutionNumber.trim() && !tramiteCode) {
-      toast.error("El N° de resolución es obligatorio.");
+    if (!resolutionNumber.trim()) {
+      toast.error("El código del convenio es obligatorio.");
       return;
     }
     if (!startDate || !endDate) {
@@ -101,7 +101,7 @@ export default function RegistrarConvenioModal({
     try {
       await onRegister(
         {
-          resolution_number: (resolutionNumber || tramiteCode || "").trim(),
+          resolution_number: resolutionNumber.trim(),
           start_date: startDate,
           end_date: endDate,
           responsables: validResponsables.map((r) => ({
@@ -150,8 +150,7 @@ export default function RegistrarConvenioModal({
       <div className="p-6 space-y-6">
         <div>
           <label className="block text-xs font-semibold uppercase text-gray-500 mb-1">
-            N° de Resolución Rectoral / Convenio{" "}
-            {!tramiteCode && <span className="text-red-500">*</span>}
+            Código del Convenio <span className="text-red-500">*</span>
           </label>
           <input
             type="text"
@@ -159,11 +158,7 @@ export default function RegistrarConvenioModal({
             onChange={(e) =>
               setResolutionNumber(e.target.value.toUpperCase())
             }
-            placeholder={
-              tramiteCode
-                ? `Código del convenio: ${tramiteCode}`
-                : "EJ: R.R. N° 0124-2026-UNCP"
-            }
+            placeholder={`EJ: 001-${new Date().getFullYear()}`}
             className="w-full border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-gold uppercase"
           />
         </div>

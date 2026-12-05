@@ -153,7 +153,7 @@ export class PdfMergerService {
    */
   async mergeOpinionResponses(
     agreementId: number,
-    tramiteCode: string,
+    tramiteCode: string | null | undefined,
     createdAt?: Date | string | null,
   ): Promise<string> {
     const documents = await this.prisma.documents.findMany({
@@ -283,7 +283,7 @@ export class PdfMergerService {
 
     const mergedBytes = await mergedPdf.save();
     const filename = 'expediente-tecnico.pdf';
-    const subdir = agreementDir(tramiteCode, createdAt ?? null);
+    const subdir = agreementDir(tramiteCode, createdAt ?? null, agreementId);
     const existingExpedientePaths = documents
       .filter((d) => d.document_types?.code === 'EXPEDIENTE_TECNICO')
       .map((d) => d.file_path);
@@ -462,11 +462,12 @@ export class PdfMergerService {
   async renderOficioOpinionPdf(
     bodyHtml: string,
     oficioNumber?: string,
-    tramiteCode?: string,
+    tramiteCode?: string | null,
     createdAt?: Date | string | null,
     opts?: {
       customSubdir?: string;
       ignorePaths?: Iterable<string | null | undefined>;
+      agreementId?: number | bigint | null;
     },
   ): Promise<string> {
     const template = await this.readOficioOpinionTemplate();
@@ -496,7 +497,9 @@ export class PdfMergerService {
     const filename = `${normalizeOficioNumber(oficioNumber)}.pdf`;
     const subdir =
       opts?.customSubdir ??
-      (tramiteCode ? agreementDir(tramiteCode, createdAt ?? null) : '');
+      (tramiteCode || opts?.agreementId != null
+        ? agreementDir(tramiteCode, createdAt ?? null, opts?.agreementId)
+        : '');
 
     const relPath = opts?.ignorePaths
       ? await this.storage.putUnique(

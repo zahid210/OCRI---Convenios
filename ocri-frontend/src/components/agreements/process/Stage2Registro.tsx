@@ -32,7 +32,6 @@ export default function Stage2Registro({
     decidedAt,
     publishedAt,
     registeredAt,
-    tramiteCode,
     canManage,
     onRefresh,
 }: {
@@ -42,7 +41,6 @@ export default function Stage2Registro({
     decidedAt?: string | null;
     publishedAt?: string | null;
     registeredAt?: string | null;
-    tramiteCode?: string | null;
     canManage: boolean;
     onRefresh: () => Promise<void>;
 }) {
@@ -301,7 +299,7 @@ export default function Stage2Registro({
                         {
                             label: 'Registro formal',
                             description:
-                                'Resolución, vigencia, responsables y convenio escaneado.',
+                                'Código del convenio, vigencia, responsables y convenio escaneado.',
                             date: registeredAt ?? null,
                             state: registeredAt
                                 ? ('done' as const)
@@ -378,7 +376,6 @@ export default function Stage2Registro({
 
             {showRegisterModal && (
                 <RegistrarConvenioModal
-                    tramiteCode={tramiteCode}
                     onRegister={handleRegister}
                     onCancel={() => setShowRegisterModal(false)}
                 />

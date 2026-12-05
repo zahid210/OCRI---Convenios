@@ -104,7 +104,6 @@ export default function RegistroDetailPage({
                 decidedAt={agreement.rectorate_decision_at}
                 publishedAt={agreement.published_at}
                 registeredAt={agreement.registered_at}
-                tramiteCode={agreement.tramite_code}
                 canManage={manage}
                 onRefresh={loadData}
             />

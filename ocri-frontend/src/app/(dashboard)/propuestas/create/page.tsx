@@ -37,7 +37,6 @@ import AdjuntarDictamenModal from "@/components/agreements/process/AdjuntarDicta
 
 const MAX_ORIGEN_FILES = 20;
 const ACCEPTED_EXTENSIONS = /\.(pdf|doc|docx)$/i;
-const TRAMITE_CODE_FORMAT = /^\d{3,}-\d{4}$/;
 const MIN_INST_QUERY = 2;
 const INST_DEBOUNCE_MS = 300;
 
@@ -62,9 +61,6 @@ export default function CreatePropuestaPage() {
   const [saving, setSaving] = useState(false);
 
   const [rectorateOficioNumber, setRectorateOficioNumber] = useState("");
-  const [tramiteCode, setTramiteCode] = useState("");
-  const [autoTramiteCode, setAutoTramiteCode] = useState(false);
-  const [suggestedCode, setSuggestedCode] = useState("");
   const [institutionId, setInstitutionId] = useState("");
   const [applicantName, setApplicantName] = useState("");
   const [applicantEmail, setApplicantEmail] = useState("");
@@ -111,16 +107,12 @@ export default function CreatePropuestaPage() {
   useEffect(() => {
     async function loadAuxData() {
       try {
-        const [typeRes, countriesRes, nextCodeRes] = await Promise.all([
+        const [typeRes, countriesRes] = await Promise.all([
           fetcher<AgreementType[]>("/agreements/lookups/types").catch(() => []),
           fetcher<string[]>("/institutions/countries").catch(() => []),
-          fetcher<{ nextCode: string }>("/agreements/next-code").catch(() => null),
         ]);
 
         setTypes(typeRes || []);
-        if (nextCodeRes?.nextCode) {
-          setSuggestedCode(nextCodeRes.nextCode);
-        }
 
         if (countriesRes && countriesRes.length > 0) {
           setCountries((prev) =>
@@ -276,8 +268,6 @@ export default function CreatePropuestaPage() {
 
   const resetForm = () => {
     setRectorateOficioNumber("");
-    setTramiteCode("");
-    setAutoTramiteCode(false);
     setApplicantName("");
     setApplicantEmail("");
     setApplicantUnit("");
@@ -404,22 +394,6 @@ export default function CreatePropuestaPage() {
       return;
     }
 
-    const formattedCode = tramiteCode.trim().toUpperCase();
-    if (!autoTramiteCode) {
-      if (!formattedCode) {
-        toast.warning(
-          "Por favor, ingresa el código del convenio o activa la opción de autogenerar.",
-        );
-        return;
-      }
-      if (!TRAMITE_CODE_FORMAT.test(formattedCode)) {
-        toast.warning(
-          "El código debe tener el formato NNN-YYYY (ej. 001-2026).",
-        );
-        return;
-      }
-    }
-
     setSaving(true);
 
     try {
@@ -429,8 +403,6 @@ export default function CreatePropuestaPage() {
       formData.append("agreement_type_id", Number(agreementTypeId).toString());
 
       if (name.trim()) formData.append("name", name.trim().toUpperCase());
-      if (!autoTramiteCode && formattedCode)
-        formData.append("tramite_code", formattedCode);
       if (rectorateOficioNumber.trim())
         formData.append(
           "rectorate_oficio_number",
@@ -446,15 +418,13 @@ export default function CreatePropuestaPage() {
       if (dictamenFile) formData.append("dictamen", dictamenFile);
       origenFiles.forEach((f) => formData.append("documentos_origen", f));
 
-      const created = await fetcher<{ id: number; tramite_code?: string | null }>("/agreements", {
+      const created = await fetcher<{ id: number }>("/agreements", {
         method: "POST",
         body: formData,
       });
 
       toast.success(
-        created.tramite_code
-          ? `Propuesta registrada correctamente (${created.tramite_code}). Iniciando evaluación técnica.`
-          : "Propuesta registrada correctamente. Iniciando evaluación técnica.",
+        "Propuesta registrada correctamente. Iniciando evaluación técnica.",
       );
 
       // El asistente no accede a la bandeja ni al detalle (su ruta es solo
@@ -706,100 +676,22 @@ export default function CreatePropuestaPage() {
           </div>
 
           <div className="p-6 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="title"
-                  className="block text-xs font-semibold uppercase text-gray-600"
-                >
-                  Título del Convenio <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="title"
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="EJ: CONVENIO ESPECÍFICO, CONVENIO MARCO, ETC."
-                  className="h-10 w-full px-3 text-sm bg-white border border-gray-300 focus:outline-none focus:border-gold text-gray-800 uppercase"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="tramiteCode"
-                  className="block text-xs font-semibold uppercase text-gray-600"
-                >
-                  Código <span className="text-red-500">*</span>
-                </label>
-                <div className="flex h-10 w-full">
-                  <input
-                    id="tramiteCode"
-                    type="text"
-                    required={!autoTramiteCode}
-                    disabled={autoTramiteCode}
-                    value={autoTramiteCode ? "" : tramiteCode}
-                    onChange={(e) => setTramiteCode(e.target.value.toUpperCase())}
-                    placeholder={
-                      autoTramiteCode
-                        ? suggestedCode || `001-${new Date().getFullYear()}`
-                        : `EJ: 001-${new Date().getFullYear()}`
-                    }
-                    className={cn(
-                      "h-full flex-1 min-w-0 px-3 text-sm border border-r-0 focus:outline-none focus:border-gold uppercase",
-                      autoTramiteCode
-                        ? "bg-gray-100 border-gray-300 text-gray-500 cursor-not-allowed"
-                        : "bg-white border-gray-300 text-gray-800",
-                      !autoTramiteCode &&
-                        tramiteCode.trim() !== "" &&
-                        !TRAMITE_CODE_FORMAT.test(tramiteCode.trim()) &&
-                        "border-red-400 focus:border-red-500",
-                    )}
-                  />
-                  <div className="inline-flex h-full border border-gray-300 bg-gray-50 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setAutoTramiteCode(false)}
-                      className={cn(
-                        "h-full px-3 text-xs font-semibold uppercase transition-colors cursor-pointer",
-                        !autoTramiteCode
-                          ? "bg-gold text-white"
-                          : "text-gray-600 hover:bg-gray-100 hover:text-gray-800",
-                      )}
-                    >
-                      Digitar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoTramiteCode(true);
-                        setTramiteCode("");
-                      }}
-                      className={cn(
-                        "h-full px-3 text-xs font-semibold uppercase border-l border-gray-300 transition-colors cursor-pointer",
-                        autoTramiteCode
-                          ? "bg-gold text-white"
-                          : "text-gray-600 hover:bg-gray-100 hover:text-gray-800",
-                      )}
-                    >
-                      Autogenerar
-                    </button>
-                  </div>
-                </div>
-                {!autoTramiteCode &&
-                tramiteCode.trim() !== "" &&
-                !TRAMITE_CODE_FORMAT.test(tramiteCode.trim()) ? (
-                  <p className="text-xs text-red-600">
-                    Formato requerido: NNN-YYYY (mínimo 3 dígitos y año de 4 dígitos, ej. 001-{new Date().getFullYear()}).
-                  </p>
-                ) : (
-                  <p className="text-xs text-gray-400">
-                    {autoTramiteCode
-                      ? `El sistema asignará automáticamente el siguiente correlativo NNN-${new Date().getFullYear()}.`
-                      : "Código único del convenio (formato NNN-YYYY). Será también el n° de resolución."}
-                  </p>
-                )}
-              </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="title"
+                className="block text-xs font-semibold uppercase text-gray-600"
+              >
+                Título del Convenio <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="title"
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="EJ: CONVENIO ESPECÍFICO, CONVENIO MARCO, ETC."
+                className="h-10 w-full px-3 text-sm bg-white border border-gray-300 focus:outline-none focus:border-gold text-gray-800 uppercase"
+              />
             </div>
 
             <div className="space-y-1.5">

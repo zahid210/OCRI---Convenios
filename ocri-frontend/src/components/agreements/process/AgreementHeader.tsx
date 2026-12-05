@@ -100,7 +100,7 @@ export default function AgreementHeader({
                             </>
                         ) : (
                             <>
-                                Código{' '}
+                                {proposal ? 'Propuesta' : 'Convenio'}{' '}
                                 {fallbackCode !== undefined ? fallbackCode : agreement.id} ·
                             </>
                         )}

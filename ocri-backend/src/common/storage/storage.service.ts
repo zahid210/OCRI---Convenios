@@ -3,9 +3,11 @@ import {
   S3Client,
   GetObjectCommand,
   PutObjectCommand,
+  CopyObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
   HeadBucketCommand,
+  ListObjectsV2Command,
 } from '@aws-sdk/client-s3';
 import { extname } from 'path';
 
@@ -203,6 +205,96 @@ export class StorageService implements OnModuleInit {
     throw new Error(
       `No se pudo asignar un nombre libre para "${filename}" en "${dir}" (1000 colisiones).`,
     );
+  }
+
+  /**
+   * Copia un objeto dentro del mismo bucket de `sourceRelPath` a `destRelPath`.
+   * Codifica cada segmento del CopySource para compatibilidad con OBS/S3 cuando
+   * el nombre tiene espacios, tildes o símbolos como `°`/`(1)`.
+   */
+  async copyRel(sourceRelPath: string, destRelPath: string): Promise<void> {
+    const c = this.cfg();
+    const srcKey = this.keyFor(sourceRelPath);
+    const encodedSrc = srcKey
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    await this.s3().send(
+      new CopyObjectCommand({
+        Bucket: c.bucket,
+        CopySource: `${c.bucket}/${encodedSrc}`,
+        Key: this.keyFor(destRelPath),
+      }),
+    );
+  }
+
+  /**
+   * Lista todas las rutas relativas existentes bajo un subdirectorio `relDir`.
+   */
+  async listRel(relDir: string): Promise<string[]> {
+    const c = this.cfg();
+    const cleanDir = relDir.split('/').filter(Boolean).join('/');
+    const fullPrefix = `${this.keyFor(cleanDir)}/`;
+    const rootStrip = c.prefix ? `${c.prefix}/` : '';
+    const keys: string[] = [];
+    let continuationToken: string | undefined;
+
+    do {
+      const resp = await this.s3().send(
+        new ListObjectsV2Command({
+          Bucket: c.bucket,
+          Prefix: fullPrefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const obj of resp.Contents ?? []) {
+        if (!obj.Key) continue;
+        const rel =
+          rootStrip && obj.Key.startsWith(rootStrip)
+            ? obj.Key.slice(rootStrip.length)
+            : obj.Key;
+        keys.push(rel);
+      }
+      continuationToken = resp.IsTruncated
+        ? resp.NextContinuationToken
+        : undefined;
+    } while (continuationToken);
+
+    return keys;
+  }
+
+  /**
+   * Elimina todos los objetos (incluidos marcadores de carpeta si existieran)
+   * bajo `relDir` para que el prefijo/carpeta virtual desaparezca por completo
+   * del bucket S3/OBS.
+   */
+  async removePrefix(relDir: string): Promise<void> {
+    const c = this.cfg();
+    const cleanDir = relDir.split('/').filter(Boolean).join('/');
+    const fullPrefix = `${this.keyFor(cleanDir)}/`;
+    let continuationToken: string | undefined;
+
+    do {
+      const resp = await this.s3().send(
+        new ListObjectsV2Command({
+          Bucket: c.bucket,
+          Prefix: fullPrefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const obj of resp.Contents ?? []) {
+        if (!obj.Key) continue;
+        await this.s3().send(
+          new DeleteObjectCommand({
+            Bucket: c.bucket,
+            Key: obj.Key,
+          }),
+        );
+      }
+      continuationToken = resp.IsTruncated
+        ? resp.NextContinuationToken
+        : undefined;
+    } while (continuationToken);
   }
 
   /**

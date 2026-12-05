@@ -139,7 +139,7 @@ export default function PropuestasPage() {
             <thead>
               <tr className="bg-surface border-b border-gray-200">
                 <th className="py-4 px-5 w-[38%] font-medium uppercase text-[11px] text-gray-600 tracking-wider">
-                  <span className="ml-10">Título / Código</span>
+                  <span className="ml-10">Título</span>
                 </th>
                 <th className="py-4 px-5 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
                   Institución

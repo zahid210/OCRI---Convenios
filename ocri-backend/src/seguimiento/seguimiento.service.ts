@@ -28,7 +28,7 @@ export interface TrackingRow {
   id: number;
   expediente: string;
   titulo: string;
-  tramite_code: string;
+  tramite_code: string | null;
   institucion: string;
   pais: string;
   process_status: string;

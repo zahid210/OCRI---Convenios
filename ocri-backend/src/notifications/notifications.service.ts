@@ -40,10 +40,10 @@ export class NotificationsService {
 
   private expedienteOf(a: {
     id: bigint;
-    tramite_code: string;
+    tramite_code: string | null;
     resolution_number?: string | null;
   }): string {
-    return a.tramite_code || a.resolution_number || `Trámite #${a.id}`;
+    return a.tramite_code || a.resolution_number || `Propuesta #${a.id}`;
   }
 
   /**

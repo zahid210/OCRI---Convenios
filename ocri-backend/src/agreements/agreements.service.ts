@@ -13,6 +13,7 @@ import { AuditActor, AuditService } from '../audit/audit.service';
 import {
   UploadFile,
   normalizeUploadName,
+  proposalDir,
   storeUploadedDocument,
 } from '../common/uploads.config';
 import {
@@ -45,32 +46,6 @@ export class AgreementsService {
     private readonly storage: StorageService,
     @Optional() private readonly audit?: AuditService,
   ) {}
-
-  /**
-   * Genera el siguiente código de trámite correlativo `NNN-YYYY` para el año
-   * en curso cuando no se indica uno explícitamente (p. ej. si el último del
-   * año 2026 es `001-2026`, devuelve `002-2026`; si no hay ninguno aún en ese
-   * año, devuelve `001-2026`).
-   */
-  async generateNextTramiteCode(year: number): Promise<string> {
-    const suffix = `-${year}`;
-    const existing = await this.prisma.agreements.findMany({
-      where: { tramite_code: { endsWith: suffix } },
-      select: { tramite_code: true },
-    });
-    let maxSeq = 0;
-    const re = new RegExp(`^(\\d+)-${year}$`);
-    for (const row of existing) {
-      const m = row.tramite_code?.match(re);
-      if (m) {
-        const num = Number.parseInt(m[1], 10);
-        if (Number.isFinite(num) && num > maxSeq) {
-          maxSeq = num;
-        }
-      }
-    }
-    return `${String(maxSeq + 1).padStart(3, '0')}-${year}`;
-  }
 
   /**
    * Purga best-effort de los objetos de un conjunto de documentos. Nunca lanza:
@@ -120,14 +95,59 @@ export class AgreementsService {
       );
     }
 
-    const explicitTramiteCode = dto.tramite_code?.trim().toUpperCase();
-    const tramiteCode =
-      explicitTramiteCode ||
-      (await this.generateNextTramiteCode(now.getFullYear()));
+    // La propuesta nace SIN código (tramite_code = null): el código del
+    // convenio se establece recién en Etapa 2 al registrarlo formalmente.
+    // Primero se crea el registro para obtener su `id` y así guardar los
+    // archivos de Etapa 1 en `propuestas/{año}/propuesta-{id}/` en S3.
+    const resolution = dto.resolution_number?.trim().toUpperCase() || null;
 
-    // Los documentos a adjuntar se suben a OBS ANTES de abrir la transacción:
-    // no se mantiene un bloqueo de BD durante el I/O de red. Si la transacción
-    // falla, el `.catch` de más abajo purga los objetos ya subidos.
+    if (resolution) {
+      const duplicated = await this.prisma.agreements.findFirst({
+        where: { resolution_number: resolution },
+        select: { id: true },
+      });
+      if (duplicated) {
+        throw new ConflictException(
+          `El código de resolución ${resolution} ya está registrado en el convenio #${Number(duplicated.id)}.`,
+        );
+      }
+    }
+
+    let agr: Prisma.agreementsGetPayload<{ include: typeof agreementIncludes }>;
+    try {
+      agr = await this.prisma.agreements.create({
+        data: {
+          tramite_code: null,
+          title: dto.title.trim().toUpperCase(),
+          name: dto.name?.trim() || null,
+          applicant_name: dto.applicant_name?.trim() || null,
+          applicant_email: dto.applicant_email?.trim() || null,
+          applicant_unit: dto.applicant_unit?.trim() || null,
+          rectorate_oficio_number: dto.rectorate_oficio_number?.trim() || null,
+          resolution_number: resolution,
+          start_date: dto.start_date ? new Date(dto.start_date) : null,
+          end_date: dto.end_date ? new Date(dto.end_date) : null,
+          observations: dto.observations?.trim() || null,
+          process_status: 'RECEPCIONADA',
+          validity_status: 'PENDIENTE',
+          stage: 'ETAPA_1_PROPUESTA',
+          institutions: { connect: { id: BigInt(dto.institution_id) } },
+          agreement_types: { connect: { id: BigInt(dto.agreement_type_id) } },
+        },
+        include: agreementIncludes,
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'El código de resolución ya está registrado en otro convenio.',
+        );
+      }
+      throw error;
+    }
+
     const docSpecs: Array<{
       file?: UploadFile;
       code: string;
@@ -145,69 +165,22 @@ export class AgreementsService {
         fallbackName: 'Documento de Origen',
       })),
     ];
+
     const uploadedPaths: string[] = [];
-    for (const spec of docSpecs) {
-      if (!spec.file) continue;
-      spec.relPath = await storeUploadedDocument(
-        this.storage,
-        spec.file,
-        tramiteCode,
-        now,
-      );
-      uploadedPaths.push(spec.relPath);
-    }
+    try {
+      for (const spec of docSpecs) {
+        if (!spec.file) continue;
+        spec.relPath = await storeUploadedDocument(
+          this.storage,
+          spec.file,
+          null,
+          agr.created_at ?? now,
+          { agreementId: agr.id },
+        );
+        uploadedPaths.push(spec.relPath);
+      }
 
-    const createdAgreement = await this.prisma
-      .$transaction(async (tx) => {
-        const resolution = dto.resolution_number?.trim().toUpperCase() || null;
-
-        if (dto.tramite_code?.trim()) {
-          const duplicatedTr = await tx.agreements.findFirst({
-            where: { tramite_code: dto.tramite_code.trim().toUpperCase() },
-            select: { id: true },
-          });
-          if (duplicatedTr) {
-            throw new ConflictException(
-              `El código de trámite ${dto.tramite_code.trim().toUpperCase()} ya está registrado en el convenio #${Number(duplicatedTr.id)}.`,
-            );
-          }
-        }
-
-        if (resolution) {
-          const duplicated = await tx.agreements.findFirst({
-            where: { resolution_number: resolution },
-            select: { id: true },
-          });
-          if (duplicated) {
-            throw new ConflictException(
-              `El código de resolución ${resolution} ya está registrado en el convenio #${Number(duplicated.id)}.`,
-            );
-          }
-        }
-
-        const agr = await tx.agreements.create({
-          data: {
-            tramite_code: tramiteCode,
-            title: dto.title.trim().toUpperCase(),
-            name: dto.name?.trim() || null,
-            applicant_name: dto.applicant_name?.trim() || null,
-            applicant_email: dto.applicant_email?.trim() || null,
-            applicant_unit: dto.applicant_unit?.trim() || null,
-            rectorate_oficio_number:
-              dto.rectorate_oficio_number?.trim() || null,
-            resolution_number: resolution,
-            start_date: dto.start_date ? new Date(dto.start_date) : null,
-            end_date: dto.end_date ? new Date(dto.end_date) : null,
-            observations: dto.observations?.trim() || null,
-            process_status: 'RECEPCIONADA',
-            validity_status: 'PENDIENTE',
-            stage: 'ETAPA_1_PROPUESTA',
-            institutions: { connect: { id: BigInt(dto.institution_id) } },
-            agreement_types: { connect: { id: BigInt(dto.agreement_type_id) } },
-          },
-          include: agreementIncludes,
-        });
-
+      await this.prisma.$transaction(async (tx) => {
         for (const spec of docSpecs) {
           if (!spec.file || !spec.relPath) continue;
           const docType = await tx.document_types.findUnique({
@@ -235,7 +208,6 @@ export class AgreementsService {
             stage: 'ETAPA_1_PROPUESTA',
             metadata: JSON.parse(
               JSON.stringify({
-                tramite_code: tramiteCode,
                 applicant_name: dto.applicant_name ?? null,
                 has_dictamen: Boolean(files?.dictamen?.[0]),
                 documentos_origen_count: files?.documentos_origen?.length ?? 0,
@@ -244,33 +216,26 @@ export class AgreementsService {
             occurred_at: now,
           },
         });
-
-        return agr;
-      })
-      .catch(async (error) => {
-        // Purga los archivos ya subidos: si la transacción no llegó a
-        // comprometerse, el objeto en OBS quedaría huérfano.
-        for (const path of uploadedPaths) {
-          try {
-            await this.storage.removeRel(path);
-          } catch {
-            // best-effort: si no se puede borrar, queda un objeto huérfano.
-          }
-        }
-        // Fallback de robustez: si la BD cortó por restricción @unique
-        // (carrera simultánea), convertir en 409 con mensaje claro.
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002'
-        ) {
-          throw new ConflictException(
-            'El código de trámite o de resolución ya está registrado en otro convenio.',
-          );
-        }
-        throw error;
       });
+    } catch (error) {
+      // Compensación ante fallo de S3 o de BD: purgar objetos ya subidos y
+      // revertir la propuesta creada para no dejar huérfanos.
+      for (const relPath of uploadedPaths) {
+        try {
+          await this.storage.removeRel(relPath);
+        } catch {
+          // best-effort
+        }
+      }
+      try {
+        await this.prisma.agreements.delete({ where: { id: agr.id } });
+      } catch {
+        // best-effort
+      }
+      throw error;
+    }
 
-    return serializeBigInt<typeof createdAgreement>(createdAgreement);
+    return serializeBigInt<typeof agr>(agr);
   }
 
   private buildDocumentData(
@@ -616,7 +581,7 @@ export class AgreementsService {
       entityId: id,
       action: 'DELETE',
       actor,
-      description: `${deletedInfo.tramite_code} — ${deletedInfo.title}`,
+      description: `${deletedInfo.tramite_code ?? `Propuesta #${id}`} — ${deletedInfo.title}`,
       changes: {
         tramite_code: { before: deletedInfo.tramite_code, after: null },
         title: { before: deletedInfo.title, after: null },
@@ -625,6 +590,15 @@ export class AgreementsService {
 
     // Purga en OBS después del commit; best-effort (no revierte el borrado).
     const failed = await this.purgeFiles(filePaths);
+    if (!deletedInfo.tramite_code) {
+      try {
+        await this.storage.removePrefix(
+          proposalDir(agreement.id, agreement.created_at),
+        );
+      } catch {
+        // best-effort
+      }
+    }
     if (failed.length > 0) {
       this.logger.warn(
         `Convenio #${id} eliminado, pero ${failed.length} archivo(s) no se pudieron borrar de OBS: ${failed.join(', ')}`,

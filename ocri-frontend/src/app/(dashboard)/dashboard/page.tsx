@@ -272,7 +272,7 @@ export default function DashboardPage() {
                             {agreement.resolution_number ||
                               agreement.tramite_code ||
                               agreement.title ||
-                              `Código #${agreement.id}`}
+                              `${isProposal || isRejected ? "Propuesta" : "Convenio"} #${agreement.id}`}
                           </span>
                         </td>
                         <td className="py-3 px-4">

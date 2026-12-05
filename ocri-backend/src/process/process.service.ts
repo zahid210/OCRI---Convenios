@@ -20,8 +20,10 @@ import {
   UploadFile,
   DOC_TYPE_EXTENSIONS,
   adendaOpinionDir,
+  agreementDir,
   normalizeUploadName,
   opinionDir,
+  proposalDir,
   storePath,
   storeUploadedDocument,
 } from '../common/uploads.config';
@@ -300,7 +302,11 @@ export class ProcessService {
    */
   private async withStoredFile<T>(
     file: UploadFile | undefined,
-    agreement: { tramite_code: string; created_at: Date | string | null },
+    agreement: {
+      id?: bigint | number | null;
+      tramite_code: string | null;
+      created_at: Date | string | null;
+    },
     work: (
       tx: Prisma.TransactionClient,
       relPath: string | undefined,
@@ -318,12 +324,13 @@ export class ProcessService {
           file,
           agreement.tramite_code,
           agreement.created_at,
-          options?.customDir || options?.ignorePaths
-            ? {
-                customDir: options.customDir,
-                ignorePaths: options.ignorePaths,
-              }
-            : undefined,
+          {
+            ...(options?.customDir ? { customDir: options.customDir } : {}),
+            ...(options?.ignorePaths
+              ? { ignorePaths: options.ignorePaths }
+              : {}),
+            ...(agreement.id != null ? { agreementId: agreement.id } : {}),
+          },
         )
       : undefined;
     try {
@@ -790,11 +797,13 @@ export class ProcessService {
           request.agreements.created_at,
           request.adendas.correlative,
           depCode,
+          request.agreement_id,
         )
       : opinionDir(
           request.agreements.tramite_code,
           request.agreements.created_at,
           depCode,
+          request.agreement_id,
         );
 
     let uploadedRelPath: string | undefined;
@@ -1353,10 +1362,10 @@ export class ProcessService {
     );
     const destinatario = 'Rectorado';
     const tramiteCode = agreement.tramite_code ?? '';
+    const oficioSeq =
+      tramiteCode.split('-')[0] || String(agreementId).padStart(3, '0');
     const oficio = escapeHtml(
-      normalizeOficioNumber(
-        `${tramiteCode.split('-')[0] ?? ''}-${new Date().getFullYear()}`,
-      ),
+      normalizeOficioNumber(`${oficioSeq}-${new Date().getFullYear()}`),
     );
 
     const fecha = new Date().toLocaleDateString('es-PE', {
@@ -1506,11 +1515,13 @@ export class ProcessService {
           request.agreements?.created_at,
           request.adendas.correlative,
           depCode,
+          request.agreement_id,
         )
       : opinionDir(
           request.agreements?.tramite_code,
           request.agreements?.created_at,
           depCode,
+          request.agreement_id,
         );
 
     // El número de oficio se sobrescribe dentro de `renderOficioOpinionPdf`
@@ -1523,6 +1534,7 @@ export class ProcessService {
       request.agreements?.created_at,
       {
         customSubdir: targetOpinionDir,
+        agreementId: request.agreement_id,
         ...(previousDocs.length > 0
           ? { ignorePaths: previousDocs.map((d) => d.file_path) }
           : {}),
@@ -1739,8 +1751,14 @@ export class ProcessService {
           agreement.created_at,
           request.adendas.correlative,
           depCode,
+          agreement.id,
         )
-      : opinionDir(agreement.tramite_code, agreement.created_at, depCode);
+      : opinionDir(
+          agreement.tramite_code,
+          agreement.created_at,
+          depCode,
+          agreement.id,
+        );
 
     // Se consulta siempre cualquier oficio previo de esta solicitud para
     // retirarlo en la transacción y permitir reutilizar el nombre original en OBS.
@@ -1761,6 +1779,7 @@ export class ProcessService {
       agreement.created_at,
       {
         customDir: targetOpinionDir,
+        agreementId: agreement.id,
         ...(previousDocs.length > 0
           ? { ignorePaths: previousDocs.map((d) => d.file_path) }
           : {}),
@@ -1947,9 +1966,12 @@ export class ProcessService {
       dto.oficio_number,
       agreement.tramite_code,
       agreement.created_at,
-      previousDocs.length > 0
-        ? { ignorePaths: previousDocs.map((d) => d.file_path) }
-        : undefined,
+      {
+        agreementId: agreement.id,
+        ...(previousDocs.length > 0
+          ? { ignorePaths: previousDocs.map((d) => d.file_path) }
+          : {}),
+      },
     );
 
     const docType = await this.prisma.document_types.findUnique({
@@ -2091,6 +2113,7 @@ export class ProcessService {
       file,
       agreement.tramite_code,
       agreement.created_at,
+      { agreementId: agreement.id },
     );
 
     const document = await this.prisma.$transaction(
@@ -2205,6 +2228,7 @@ export class ProcessService {
       agreement.tramite_code,
       agreement.created_at,
       {
+        agreementId: agreement.id,
         ignorePaths: [doc.file_path, ...duplicates.map((d) => d.file_path)],
       },
     );
@@ -2335,7 +2359,7 @@ export class ProcessService {
       );
     } catch (err) {
       this.logger?.error?.(
-        `No se generó el expediente de ${agreement.tramite_code}; se conserva el anterior.`,
+        `No se generó el expediente de ${agreement.tramite_code ?? `Propuesta #${agreementId}`}; se conserva el anterior.`,
         err as Error,
       );
       throw err;
@@ -2794,18 +2818,27 @@ export class ProcessService {
       );
     }
 
-    // Código único: en OCRI el "código" del convenio (que ya se registró al
-    // ingresar la propuesta en E1) es el mismo número de resolución en E2.
-    // Si no se ingresa uno aquí, se asume el código del trámite.
+    // El código del convenio se establece recién en el registro formal (E2)
+    // y se persiste en `tramite_code` y `resolution_number` (como los registros
+    // históricos). Todos los archivos de Etapa 1 guardados en
+    // `propuestas/{año}/propuesta-{id}/` se reubican a `{año}/{código}/` y se
+    // elimina la carpeta temporal de la propuesta en S3.
     const effectiveResolution = data.resolution_number?.trim()
       ? data.resolution_number.trim().toUpperCase()
       : agreement.tramite_code?.trim() || '';
 
     if (!effectiveResolution) {
       throw new BadRequestException(
-        'El número de resolución es obligatorio para registrar el convenio.',
+        'El código / número de resolución es obligatorio para registrar el convenio.',
       );
     }
+
+    // Valida formato para carpeta S3 antes de tocar el bucket.
+    const targetDir = agreementDir(
+      effectiveResolution,
+      agreement.created_at,
+      agreement.id,
+    );
 
     if (!data.start_date || !data.end_date) {
       throw new BadRequestException(
@@ -2838,22 +2871,80 @@ export class ProcessService {
       );
     }
 
+    // Pre-chequeo de unicidad antes de copiar o subir objetos en S3.
+    const preDuplicated = await this.prisma.agreements.findFirst({
+      where: {
+        OR: [
+          { resolution_number: effectiveResolution },
+          { tramite_code: effectiveResolution },
+        ],
+        NOT: { id: BigInt(agreementId) },
+      },
+      select: { id: true },
+    });
+    if (preDuplicated) {
+      throw new ConflictException(
+        `El código ${effectiveResolution} ya está asociado al trámite #${Number(preDuplicated.id)}.`,
+      );
+    }
+
+    const oldProposalDir = proposalDir(agreement.id, agreement.created_at);
+    const shouldRelocateProposal = oldProposalDir !== targetDir;
+    const movedDocs: Array<{ id: bigint; oldPath: string; newPath: string }> =
+      [];
+
+    if (shouldRelocateProposal) {
+      const existingDocs = await this.prisma.documents.findMany({
+        where: { agreement_id: BigInt(agreementId) },
+        select: { id: true, file_path: true },
+      });
+      const prefixWithSlash = `${oldProposalDir}/`;
+      const docsInProposalDir = existingDocs.filter((d) =>
+        d.file_path.startsWith(prefixWithSlash),
+      );
+
+      try {
+        for (const doc of docsInProposalDir) {
+          const suffix = doc.file_path.slice(prefixWithSlash.length);
+          const newPath = `${targetDir}/${suffix}`;
+          await this.storage.copyRel(doc.file_path, newPath);
+          movedDocs.push({ id: doc.id, oldPath: doc.file_path, newPath });
+        }
+      } catch (copyErr) {
+        for (const copied of movedDocs) {
+          try {
+            await this.storage.removeRel(copied.newPath);
+          } catch {
+            // best-effort rollback
+          }
+        }
+        throw copyErr;
+      }
+    }
+
     const now = new Date();
 
     await this.withStoredFile(
       file,
-      agreement,
+      {
+        id: agreement.id,
+        tramite_code: effectiveResolution,
+        created_at: agreement.created_at,
+      },
       async (tx, relPath) => {
-        // Resolución única
+        // Código/resolución única (chequeo transaccional contra carreras)
         const duplicated = await tx.agreements.findFirst({
           where: {
-            resolution_number: effectiveResolution,
+            OR: [
+              { resolution_number: effectiveResolution },
+              { tramite_code: effectiveResolution },
+            ],
             NOT: { id: BigInt(agreementId) },
           },
         });
         if (duplicated) {
           throw new ConflictException(
-            `La resolución ${effectiveResolution} ya está asociada al trámite #${Number(duplicated.id)}.`,
+            `El código ${effectiveResolution} ya está asociado al trámite #${Number(duplicated.id)}.`,
           );
         }
 
@@ -2866,6 +2957,7 @@ export class ProcessService {
           {
             actorUserId: userId,
             extraData: {
+              tramite_code: effectiveResolution,
               resolution_number: effectiveResolution,
               start_date: new Date(data.start_date),
               end_date: new Date(data.end_date),
@@ -2877,6 +2969,7 @@ export class ProcessService {
             },
             metadata: JSON.parse(
               JSON.stringify({
+                tramite_code: effectiveResolution,
                 resolution_number: effectiveResolution,
                 start_date: data.start_date,
                 end_date: data.end_date,
@@ -2885,6 +2978,13 @@ export class ProcessService {
             ) as Record<string, unknown>,
           },
         );
+
+        for (const moved of movedDocs) {
+          await tx.documents.update({
+            where: { id: moved.id },
+            data: { file_path: moved.newPath, updated_at: now },
+          });
+        }
 
         await tx.agreement_responsables.deleteMany({
           where: { agreement_id: BigInt(agreementId) },
@@ -2964,21 +3064,55 @@ export class ProcessService {
         });
       },
       { maxWait: 10000, timeout: 30000 },
-    ).catch((error) => {
-      // Carrera simultánea: la BD cortó por restricción @unique de resolución.
+    ).catch(async (error) => {
+      // Si falló la transacción, purgar las copias recién creadas en {año}/{código}/
+      // para conservar intacta la carpeta original de la propuesta.
+      for (const copied of movedDocs) {
+        try {
+          await this.storage.removeRel(copied.newPath);
+        } catch {
+          // best-effort rollback
+        }
+      }
+      // Carrera simultánea: la BD cortó por restricción @unique de código/resolución.
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
         throw new ConflictException(
-          `La resolución ${effectiveResolution} ya está registrada en otro convenio.`,
+          `El código ${effectiveResolution} ya está registrado en otro convenio.`,
         );
       }
       throw error;
     });
 
+    // Tras el commit exitoso, eliminar los archivos originales y purgar todo el
+    // prefijo `propuestas/{año}/propuesta-{id}/` para que la carpeta desaparezca de S3.
+    if (shouldRelocateProposal) {
+      for (const moved of movedDocs) {
+        try {
+          await this.storage.removeRel(moved.oldPath);
+        } catch (err) {
+          this.logger?.warn?.(
+            `No se pudo eliminar el objeto antiguo ${moved.oldPath}: ${err}`,
+          );
+        }
+      }
+      if (typeof this.storage.removePrefix === 'function') {
+        try {
+          await this.storage.removePrefix(oldProposalDir);
+        } catch (err) {
+          this.logger?.warn?.(
+            `No se pudo purgar la carpeta de propuesta ${oldProposalDir}: ${err}`,
+          );
+        }
+      }
+    }
+
     return serializeBigInt({
       agreement_id: agreementId,
+      tramite_code: effectiveResolution,
+      resolution_number: effectiveResolution,
       process_status: 'REGISTRADO',
       validity_status: 'VIGENTE',
       registered_at: now.toISOString(),

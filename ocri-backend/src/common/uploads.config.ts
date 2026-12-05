@@ -49,38 +49,83 @@ export function storePath(filename: string): string {
 }
 
 /**
- * Subcarpeta de un convenio dentro del prefijo S3.
- * Formato: `{año}/{código_trámite}` (p. ej. `"2025/013-2025"`).
+ * Subcarpeta temporal de una propuesta en Etapa 1 antes de contar con código
+ * oficial de convenio. Formato: `propuestas/{año}/propuesta-{id}`.
  */
-export function agreementDir(
-  tramiteCode: string,
+export function proposalDir(
+  agreementId: number | bigint,
   createdAt: Date | string | null,
 ): string {
-  if (!TRAMITE_CODE_RE.test(tramiteCode || '')) {
+  const year = createdAt
+    ? new Date(createdAt).getFullYear()
+    : new Date().getFullYear();
+  return `propuestas/${year}/propuesta-${String(agreementId)}`;
+}
+
+/**
+ * Subcarpeta de un convenio o propuesta dentro del prefijo S3.
+ * - Con `tramiteCode` (convenio registrado): `{año}/{código}` (p. ej. `"2025/013-2025"`).
+ * - Sin `tramiteCode` (propuesta en Etapa 1): `propuestas/{año}/propuesta-{id}`.
+ */
+export function agreementDir(
+  tramiteCode: string | null | undefined,
+  createdAt: Date | string | null,
+  agreementId?: number | bigint | null,
+): string {
+  const clean = (tramiteCode ?? '').trim();
+  if (!clean) {
+    if (agreementId != null) {
+      return proposalDir(agreementId, createdAt);
+    }
     throw new BadRequestException(
-      'Código de trámite inválido (formato NNN-YYYY)',
+      'Código de trámite inválido (se requiere código o identificador de propuesta)',
     );
   }
-  // El año de la carpeta se toma del código de trámite (formato NNN-YYYY)
-  // siempre que sea posible; si no, del created_at; y si tampoco, del año real.
-  const m = tramiteCode.match(/^\d+-(\d{4})$/);
-  const year = m
-    ? m[1]
+
+  if (clean.includes('..') || clean.includes('/') || clean.includes('\\')) {
+    throw new BadRequestException(
+      'Código de convenio inválido para la carpeta S3',
+    );
+  }
+
+  // Formato clásico NNN-YYYY: el año se extrae directamente del código.
+  const m = clean.match(TRAMITE_CODE_RE);
+  if (m) {
+    const yearMatch = clean.match(/^\d+-(\d{4})$/);
+    const year = yearMatch
+      ? yearMatch[1]
+      : createdAt
+        ? new Date(createdAt).getFullYear()
+        : new Date().getFullYear();
+    return `${year}/${clean}`;
+  }
+
+  // Otros formatos institucionales de resolución/código (p. ej. R.R. N° 0124-2026-UNCP).
+  const safeSegment = clean.replace(/[^A-Za-z0-9._\-()°ºÀ-ſ ]/g, '_').trim();
+  if (!safeSegment) {
+    throw new BadRequestException(
+      'Código de convenio inválido para la carpeta S3',
+    );
+  }
+  const anyYear = clean.match(/\b((?:19|20)\d{2})\b/);
+  const year = anyYear
+    ? anyYear[1]
     : createdAt
       ? new Date(createdAt).getFullYear()
       : new Date().getFullYear();
-  return `${year}/${tramiteCode}`;
+  return `${year}/${safeSegment}`;
 }
 
 /**
  * Subcarpeta para documentos de opinión de una dependencia dentro del
- * convenio, nombrada con el código de la dependencia (p. ej. VRI, VRAC, OAJ).
- * Formato: `{año}/{código}/opiniones/{código_dependencia}`.
+ * convenio o propuesta, nombrada con el código de la dependencia (p. ej. VRI, VRAC, OAJ).
+ * Formato: `{carpeta_convenio_o_propuesta}/opiniones/{código_dependencia}`.
  */
 export function opinionDir(
-  tramiteCode: string,
+  tramiteCode: string | null | undefined,
   createdAt: Date | string | null,
   dependenciaCode: string,
+  agreementId?: number | bigint | null,
 ): string {
   const cleanCode = (dependenciaCode || '').trim();
   if (!DEPENDENCIA_NAME_RE.test(cleanCode)) {
@@ -88,7 +133,7 @@ export function opinionDir(
       'Código de dependencia inválido para la carpeta',
     );
   }
-  return `${agreementDir(tramiteCode, createdAt)}/opiniones/${cleanCode}`;
+  return `${agreementDir(tramiteCode, createdAt, agreementId)}/opiniones/${cleanCode}`;
 }
 
 /**
@@ -96,12 +141,13 @@ export function opinionDir(
  * Formato: `{año}/{código}/adendas/adenda-01`.
  */
 export function adendaDir(
-  tramiteCode: string,
+  tramiteCode: string | null | undefined,
   createdAt: Date | string | null,
   correlative: number,
+  agreementId?: number | bigint | null,
 ): string {
   const num = String(Math.max(1, Math.trunc(correlative))).padStart(2, '0');
-  return `${agreementDir(tramiteCode, createdAt)}/adendas/adenda-${num}`;
+  return `${agreementDir(tramiteCode, createdAt, agreementId)}/adendas/adenda-${num}`;
 }
 
 /**
@@ -109,10 +155,11 @@ export function adendaDir(
  * Formato: `{año}/{código}/adendas/adenda-01/opiniones/{código_dependencia}`.
  */
 export function adendaOpinionDir(
-  tramiteCode: string,
+  tramiteCode: string | null | undefined,
   createdAt: Date | string | null,
   correlative: number,
   dependenciaCode: string,
+  agreementId?: number | bigint | null,
 ): string {
   const cleanCode = (dependenciaCode || '').trim();
   if (!DEPENDENCIA_NAME_RE.test(cleanCode)) {
@@ -120,7 +167,7 @@ export function adendaOpinionDir(
       'Código de dependencia inválido para la carpeta',
     );
   }
-  return `${adendaDir(tramiteCode, createdAt, correlative)}/opiniones/${cleanCode}`;
+  return `${adendaDir(tramiteCode, createdAt, correlative, agreementId)}/opiniones/${cleanCode}`;
 }
 
 /**
@@ -143,11 +190,12 @@ export function oficioSolicitudFilename(dependenciaName: string): string {
  * nombre), independiente de si el archivo se generó o se subió a mano.
  */
 export function oficioSolicitudPath(
-  tramiteCode: string,
+  tramiteCode: string | null | undefined,
   createdAt: Date | string | null,
   dependenciaName: string,
+  agreementId?: number | bigint | null,
 ): string {
-  return `${opinionDir(tramiteCode, createdAt, dependenciaName)}/${oficioSolicitudFilename(
+  return `${opinionDir(tramiteCode, createdAt, dependenciaName, agreementId)}/${oficioSolicitudFilename(
     dependenciaName,
   )}`;
 }
@@ -299,15 +347,17 @@ export interface DocumentStorer {
 export async function storeUploadedDocument(
   storer: DocumentStorer,
   file: { originalname: string; buffer: Buffer },
-  tramiteCode: string,
+  tramiteCode: string | null | undefined,
   createdAt: Date | string | null,
   opts?: {
     customDir?: string;
     ignorePaths?: Iterable<string | null | undefined>;
+    agreementId?: number | bigint | null;
   },
 ): Promise<string> {
   const name = sanitizeUploadName(file.originalname);
-  const dir = opts?.customDir ?? agreementDir(tramiteCode, createdAt);
+  const dir =
+    opts?.customDir ?? agreementDir(tramiteCode, createdAt, opts?.agreementId);
   return opts?.ignorePaths
     ? storer.putUnique(dir, name, file.buffer, opts.ignorePaths)
     : storer.putUnique(dir, name, file.buffer);

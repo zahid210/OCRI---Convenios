@@ -441,6 +441,7 @@ export class AdendasService {
       adenda.agreements.tramite_code,
       adenda.agreements.created_at,
       adenda.correlative,
+      adenda.agreement_id,
     );
 
     const relPath = await storeUploadedDocument(
@@ -448,7 +449,7 @@ export class AdendasService {
       file,
       adenda.agreements.tramite_code,
       adenda.agreements.created_at,
-      { customDir: targetDir },
+      { customDir: targetDir, agreementId: adenda.agreement_id },
     );
 
     const numStr = String(adenda.correlative).padStart(2, '0');

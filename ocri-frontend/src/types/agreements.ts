@@ -90,7 +90,7 @@ export interface Agreement {
     id: number;
     title: string;
     name?: string | null;
-    tramite_code: string;
+    tramite_code: string | null;
 
     applicant_name?: string | null;
     applicant_email?: string | null;
@@ -224,7 +224,7 @@ export interface SeguimientoRow {
     id: number;
     expediente: string;
     titulo: string;
-    tramite_code: string;
+    tramite_code: string | null;
     institucion: string;
     pais: string;
     process_status: ProcessStatus;
@@ -414,7 +414,7 @@ export interface NotificationItem {
 
 export interface ExpirationTrackingItem {
     id: number;
-    tramite_code: string;
+    tramite_code: string | null;
     title: string;
     name?: string | null;
     resolution_number?: string | null;
