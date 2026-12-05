@@ -785,7 +785,7 @@ export default function OficioEditor({ initialHtml, css, onChange }: Props) {
       </div>
 
       <div className="flex-1 min-h-0">
-        <div ref={scrollRef} className="h-full overflow-auto bg-gray-100 p-4">
+        <div ref={scrollRef} className="h-full overflow-auto bg-gray-100 p-2 sm:p-4">
           <div
             className="mx-auto"
             style={{ width: PAGE_WIDTH_PX * scale, height: paperPx * scale }}

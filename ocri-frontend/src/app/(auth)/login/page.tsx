@@ -59,14 +59,14 @@ export default function LoginPage() {
     };
 
     return (
-        <main className="relative min-h-screen w-full flex items-center justify-center bg-primary-hover overflow-hidden font-sans p-6">
+        <main className="relative min-h-dvh w-full flex items-center justify-center bg-primary-hover overflow-hidden font-sans p-4 sm:p-6">
             {/* Animación de resplandor suave opaco circular moviéndose por todo el background */}
             <div className="absolute -top-40 -left-40 w-96 h-96 bg-white/10 rounded-full blur-3xl pointer-events-none animate-[pulse_8s_ease-in-out_infinite]" />
             <div className="absolute -bottom-40 -right-40 w-[30rem] h-[30rem] bg-emerald-400/10 rounded-full blur-3xl pointer-events-none animate-[pulse_10s_ease-in-out_infinite]" />
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[35rem] h-[35rem] bg-white/[0.07] rounded-full blur-3xl pointer-events-none animate-[ping_12s_cubic-bezier(0,0,0.2,1)_infinite]" />
 
             {/* Contenedor Central del Login */}
-            <div className="relative z-10 w-full max-w-md bg-white p-8 sm:p-10 shadow-2xl border border-gray-100 rounded-none">
+            <div className="relative z-10 w-full max-w-md bg-white p-6 sm:p-10 shadow-2xl border border-gray-100 rounded-none">
 
                 {/* Cabecera / Branding */}
                 <div className="space-y-3 text-center mb-8">

@@ -134,7 +134,7 @@ export default function InstitutionModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white border border-gray-200 w-full max-w-md p-6 shadow-xl space-y-4 relative">
+      <div className="bg-white border border-gray-200 w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-xl space-y-4 relative">
         <button
           type="button"
           onClick={handleClose}

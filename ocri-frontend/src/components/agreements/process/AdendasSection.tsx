@@ -561,7 +561,7 @@ export default function AdendasSection({
                             }
                             detail={
                               <div className="space-y-3">
-                                <div className="grid grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                                   <div>
                                     <span className="text-xs font-semibold uppercase text-gray-500">
                                       Código:
@@ -629,7 +629,7 @@ export default function AdendasSection({
                                   respDoc) && (
                                   <div className="space-y-2 pt-2 border-t border-gray-200">
                                     {solDoc && req.status !== "OBSERVADA" && (
-                                      <div className="flex items-center gap-2 text-gray-700">
+                                      <div className="flex flex-wrap items-center gap-2 text-gray-700">
                                         <FileText className="h-4 w-4 text-gray-400 shrink-0" />
                                         <span className="text-xs font-medium text-gray-500 shrink-0">
                                           Solicitud:
@@ -663,7 +663,7 @@ export default function AdendasSection({
                                       </div>
                                     )}
                                     {respDoc && (
-                                      <div className="flex items-center gap-2 text-gray-700">
+                                      <div className="flex flex-wrap items-center gap-2 text-gray-700">
                                         <FileText className="h-4 w-4 text-gray-400 shrink-0" />
                                         <span className="text-xs font-medium text-gray-500 shrink-0">
                                           Respuesta:

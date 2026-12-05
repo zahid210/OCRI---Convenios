@@ -429,14 +429,14 @@ export function SectionCard({
 }) {
     return (
         <div className="border border-gray-200 bg-white shadow-sm overflow-hidden flex flex-col">
-            <div className="bg-surface border-b border-gray-200 px-6 py-4 flex items-center justify-between gap-3">
+            <div className="bg-surface border-b border-gray-200 px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-700 flex items-center gap-2">
-                    <Icon className="h-4 w-4 text-gold" />
+                    <Icon className="h-4 w-4 text-gold shrink-0" />
                     {title}
                 </h2>
                 {action}
             </div>
-            <div className="p-6 flex flex-col flex-1">{children}</div>
+            <div className="p-4 sm:p-6 flex flex-col flex-1">{children}</div>
         </div>
     );
 }
@@ -489,26 +489,26 @@ export function ModalShell({
 }) {
     const width =
         size === '2xl'
-            ? 'max-w-2xl max-h-[90vh]'
+            ? 'max-w-2xl max-h-[90dvh]'
             : size === 'lg'
-              ? 'max-w-lg max-h-[85vh]'
-              : 'max-w-md';
+              ? 'max-w-lg max-h-[90dvh]'
+              : 'max-w-md max-h-[90dvh]';
 
     const toneCls = TONE_CLS[tone];
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-4">
             <div
-                className={`bg-white border border-gray-200 shadow-xl ${width} w-full mx-4 flex flex-col`}
+                className={`bg-white border border-gray-200 shadow-xl ${width} w-full flex flex-col`}
             >
-                <div className={`${toneCls.header} border-b px-6 py-4 flex items-center gap-2 shrink-0`}>
-                    {Icon && <Icon className={`h-4 w-4 ${toneCls.icon}`} />}
+                <div className={`${toneCls.header} border-b px-4 sm:px-6 py-3.5 sm:py-4 flex items-center gap-2 shrink-0`}>
+                    {Icon && <Icon className={`h-4 w-4 shrink-0 ${toneCls.icon}`} />}
                     <h2 className={`text-sm font-semibold uppercase tracking-wider ${toneCls.title}`}>
                         {title}
                     </h2>
                 </div>
                 <div className="overflow-y-auto flex-1">{children}</div>
-                <div className="flex justify-end gap-3 px-6 py-4 border-t border-gray-200 bg-surface shrink-0">
+                <div className="flex flex-wrap justify-end gap-2 sm:gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-t border-gray-200 bg-surface shrink-0">
                     {footer}
                 </div>
             </div>
@@ -606,7 +606,7 @@ export function OpinionRequestRow({
                 tabIndex={0}
                 aria-expanded={expanded}
                 aria-controls={`opinion-${request.id}`}
-                className="flex items-center gap-3 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
                 onClick={onToggle}
                 onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -621,7 +621,7 @@ export function OpinionRequestRow({
                     responded={Boolean(request.response_date)}
                 />
                 <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-sm text-gray-800">
                             {request.dependencias?.name ?? 'Dependencia'}
                         </span>
@@ -629,12 +629,12 @@ export function OpinionRequestRow({
                     </div>
                     {subline}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
                     {actions}
                     {expanded ? (
-                        <ChevronUp className="h-4 w-4 text-gray-400" />
+                        <ChevronUp className="h-4 w-4 text-gray-400 shrink-0" />
                     ) : (
-                        <ChevronDown className="h-4 w-4 text-gray-400" />
+                        <ChevronDown className="h-4 w-4 text-gray-400 shrink-0" />
                     )}
                 </div>
             </div>
@@ -642,7 +642,7 @@ export function OpinionRequestRow({
             {expanded && (
                 <div
                     id={`opinion-${request.id}`}
-                    className="mt-3 ml-6 p-4 bg-surface border border-gray-200 text-sm space-y-2"
+                    className="mt-3 ml-0 sm:ml-6 p-3 sm:p-4 bg-surface border border-gray-200 text-sm space-y-2"
                 >
                     {detail}
                 </div>

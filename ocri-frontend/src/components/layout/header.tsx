@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Menu, LogOut } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import {
@@ -23,6 +24,7 @@ import { ROLE_LABELS } from '@/lib/auth';
 export function Header() {
     const router = useRouter();
     const currentUser = useUser();
+    const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
     const handleLogout = async () => {
         // La access_token es httpOnly: solo el servidor (proxy) puede vaciarla.
@@ -37,15 +39,15 @@ export function Header() {
     };
 
     return (
-        <header className="sticky top-0 z-30 flex h-18 items-center gap-4 border-b border-gray-200 bg-white px-6">
+        <header className="sticky top-0 z-30 flex h-18 items-center gap-2 sm:gap-4 border-b border-gray-200 bg-white px-3 sm:px-6">
 
             {/* Menú Móvil (Sincronizado con el estilo del Sidebar) */}
-            <Sheet>
+            <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
                 <SheetTrigger className={cn(buttonVariants({ variant: "outline", size: "icon" }), "shrink-0 md:hidden rounded-none border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:text-primary-hover transition-colors")}>
                     <Menu className="h-5 w-5" />
                     <span className="sr-only">Toggle navigation menu</span>
                 </SheetTrigger>
-                <SheetContent side="left" className="flex w-72 flex-col bg-primary-hover text-white border-r border-primary-ink p-0 rounded-none shadow-lg">
+                <SheetContent side="left" className="flex w-[85vw] max-w-72 flex-col bg-primary-hover text-white border-r border-primary-ink p-0 rounded-none shadow-lg">
                     <div className="flex h-18 items-center gap-3 px-6 border-b border-primary-ink bg-primary-active">
                         <div className="flex h-10 w-10 items-center justify-center bg-white text-primary-hover font-bold text-sm">
                             OC
@@ -58,7 +60,7 @@ export function Header() {
                         </div>
                     </div>
                     <div className="flex-1 overflow-auto py-6">
-                        <NavTree />
+                        <NavTree onNavigate={() => setMobileNavOpen(false)} />
                     </div>
                 </SheetContent>
             </Sheet>

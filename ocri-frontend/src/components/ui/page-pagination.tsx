@@ -28,7 +28,7 @@ export function PagePagination({
 }: PagePaginationProps) {
   return (
     <div
-      className={`px-12 py-4 bg-surface border-t border-gray-200 ${className ?? ""}`}
+      className={`px-4 sm:px-8 lg:px-12 py-4 bg-surface border-t border-gray-200 ${className ?? ""}`}
     >
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-600">
         <div className="flex items-center gap-2">

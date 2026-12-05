@@ -213,7 +213,7 @@ export function HeaderNotifications() {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-80 max-h-[70vh] overflow-y-auto border border-gray-200 bg-white shadow-lg">
+        <div className="fixed inset-x-3 top-18 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full z-50 sm:mt-1 sm:w-80 max-h-[70vh] overflow-y-auto border border-gray-200 bg-white shadow-lg">
           <div className="flex items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 px-4 py-2.5">
             <span className="text-xs font-bold uppercase tracking-wider text-gray-600">
               Notificaciones

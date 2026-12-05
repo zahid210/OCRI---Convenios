@@ -260,19 +260,19 @@ function InstitutionsIndexContent() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-surface border-b border-gray-200">
-                <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider pl-10">
+                <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider pl-4 pr-3 sm:pl-10">
                   Institución
                 </th>
-                <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
+                <th className="py-4 px-3 sm:px-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
                   País
                 </th>
-                <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
+                <th className="py-4 px-3 sm:px-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
                   Tipo
                 </th>
-                <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider text-center">
+                <th className="py-4 px-3 sm:px-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider text-center">
                   Convenios
                 </th>
-                <th className="py-4 text-right pr-10"></th>
+                <th className="py-4 text-right pl-3 pr-4 sm:pr-10"></th>
               </tr>
             </thead>
 
@@ -310,8 +310,8 @@ function InstitutionsIndexContent() {
                     key={institution.id}
                     className="group hover:bg-gray-50 transition-colors"
                   >
-                    <td className="py-5 pl-10">
-                      <div className="flex items-center gap-4">
+                    <td className="py-5 pl-4 pr-3 sm:pl-10">
+                      <div className="flex items-center gap-3 sm:gap-4">
                         <div className="p-2 bg-gray-100 border border-gray-200 text-gray-500 group-hover:text-gray-800 transition-colors shrink-0">
                           <Building2 className="h-4 w-4" />
                         </div>
@@ -321,18 +321,18 @@ function InstitutionsIndexContent() {
                       </div>
                     </td>
 
-                    <td className="py-5">
+                    <td className="py-5 px-3 sm:px-4 whitespace-nowrap">
                       <div className="flex items-center gap-1.5">
-                        <Globe2 className="h-3.5 w-3.5 text-gray-400" />
+                        <Globe2 className="h-3.5 w-3.5 text-gray-400 shrink-0" />
                         <span className="text-xs uppercase font-semibold text-gray-600">
                           {institution.country || "—"}
                         </span>
                       </div>
                     </td>
 
-                    <td className="py-5">
+                    <td className="py-5 px-3 sm:px-4 whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center px-2.5 py-1 uppercase text-xs border ${
+                        className={`inline-flex items-center px-2.5 py-1 uppercase text-xs border whitespace-nowrap ${
                           typeColors[institution.type || ""] ||
                           "bg-gray-50 text-gray-600 border-gray-200"
                         }`}
@@ -341,13 +341,13 @@ function InstitutionsIndexContent() {
                       </span>
                     </td>
 
-                    <td className="py-5 text-center">
+                    <td className="py-5 px-3 sm:px-4 text-center">
                       <span className="inline-flex items-center justify-center px-2.5 py-1 text-xs font-semibold text-gray-700 bg-gray-50 border border-gray-200">
                         {institution._count?.agreements ?? 0}
                       </span>
                     </td>
 
-                    <td className="py-5 pr-10">
+                    <td className="py-5 pl-3 pr-4 sm:pr-10 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-2">
                         {canManage(user) && (
                           <button
@@ -386,7 +386,7 @@ function InstitutionsIndexContent() {
         </div>
 
         {data && (
-          <div className="px-10 py-4 bg-surface border-t border-gray-200">
+          <div className="px-4 sm:px-8 lg:px-10 py-4 bg-surface border-t border-gray-200">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-600">
               <div className="flex items-center gap-2">
                 <span>Mostrar</span>

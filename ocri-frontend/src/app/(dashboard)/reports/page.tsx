@@ -544,19 +544,25 @@ export default function ReportsPage() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div
+            className={`grid gap-4 ${
+              summaryCards.length === 5
+                ? "grid-cols-2 md:grid-cols-3 lg:grid-cols-5"
+                : "grid-cols-2 lg:grid-cols-4"
+            }`}
+          >
             {summaryCards.map((card) => (
               <div
                 key={card.label}
-                className="bg-white border border-gray-200 shadow-sm p-5"
+                className="bg-white border border-gray-200 shadow-sm p-3.5 sm:p-5"
               >
                 <div className={`flex items-center gap-2 ${card.color}`}>
-                  <card.icon className="h-4 w-4" />
+                  <card.icon className="h-4 w-4 shrink-0" />
                   <span className="text-[11px] font-semibold uppercase tracking-wider">
                     {card.label}
                   </span>
                 </div>
-                <div className="mt-3 text-3xl font-normal text-gray-900">
+                <div className="mt-2 sm:mt-3 text-2xl sm:text-3xl font-normal text-gray-900">
                   {card.value}
                 </div>
               </div>
@@ -577,26 +583,30 @@ export default function ReportsPage() {
                   topInstitutions.map((row) => (
                     <div
                       key={row.institucion}
-                      className="flex items-center gap-3"
+                      className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3"
                     >
-                      <Landmark className="h-4 w-4 text-gray-400 shrink-0" />
-                      <span
-                        className="w-48 truncate text-sm text-gray-700"
-                        title={row.institucion}
-                      >
-                        {row.institucion}
-                      </span>
-                      <div className="flex-1 bg-gray-100 h-5">
-                        <div
-                          className="h-5 bg-gold"
-                          style={{
-                            width: `${(row.cantidad / maxInstitutionCount) * 100}%`,
-                          }}
-                        />
+                      <div className="flex items-center gap-2 sm:w-44 md:w-48 min-w-0 shrink-0">
+                        <Landmark className="h-4 w-4 text-gray-400 shrink-0" />
+                        <span
+                          className="truncate text-sm text-gray-700"
+                          title={row.institucion}
+                        >
+                          {row.institucion}
+                        </span>
                       </div>
-                      <span className="w-10 text-right text-sm font-semibold text-gray-800">
-                        {row.cantidad}
-                      </span>
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <div className="flex-1 bg-gray-100 h-5">
+                          <div
+                            className="h-5 bg-gold"
+                            style={{
+                              width: `${(row.cantidad / maxInstitutionCount) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="w-10 text-right text-sm font-semibold text-gray-800 shrink-0">
+                          {row.cantidad}
+                        </span>
+                      </div>
                     </div>
                   ))
                 )}
@@ -614,25 +624,32 @@ export default function ReportsPage() {
                   <p className="text-sm text-gray-400">Sin datos.</p>
                 ) : (
                   byInstitutionType.map((row) => (
-                    <div key={row.tipo} className="flex items-center gap-3">
-                      <Building2 className="h-4 w-4 text-gray-400 shrink-0" />
-                      <span
-                        className="w-48 truncate text-sm text-gray-700"
-                        title={row.tipo}
-                      >
-                        {row.tipo}
-                      </span>
-                      <div className="flex-1 bg-gray-100 h-5">
-                        <div
-                          className="h-5 bg-gold"
-                          style={{
-                            width: `${(row.cantidad / maxByInstitutionType) * 100}%`,
-                          }}
-                        />
+                    <div
+                      key={row.tipo}
+                      className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3"
+                    >
+                      <div className="flex items-center gap-2 sm:w-44 md:w-48 min-w-0 shrink-0">
+                        <Building2 className="h-4 w-4 text-gray-400 shrink-0" />
+                        <span
+                          className="truncate text-sm text-gray-700"
+                          title={row.tipo}
+                        >
+                          {row.tipo}
+                        </span>
                       </div>
-                      <span className="w-10 text-right text-sm font-semibold text-gray-800">
-                        {row.cantidad}
-                      </span>
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <div className="flex-1 bg-gray-100 h-5">
+                          <div
+                            className="h-5 bg-gold"
+                            style={{
+                              width: `${(row.cantidad / maxByInstitutionType) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="w-10 text-right text-sm font-semibold text-gray-800 shrink-0">
+                          {row.cantidad}
+                        </span>
+                      </div>
                     </div>
                   ))
                 )}
@@ -652,25 +669,32 @@ export default function ReportsPage() {
                   <p className="text-sm text-gray-400">Sin datos.</p>
                 ) : (
                   byType.map((row) => (
-                    <div key={row.tipo} className="flex items-center gap-3">
-                      <FileType2 className="h-4 w-4 text-gray-400 shrink-0" />
-                      <span
-                        className="w-48 truncate text-sm text-gray-700"
-                        title={row.tipo}
-                      >
-                        {row.tipo}
-                      </span>
-                      <div className="flex-1 bg-gray-100 h-5">
-                        <div
-                          className="h-5 bg-primary-active"
-                          style={{
-                            width: `${(row.cantidad / maxByType) * 100}%`,
-                          }}
-                        />
+                    <div
+                      key={row.tipo}
+                      className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3"
+                    >
+                      <div className="flex items-center gap-2 sm:w-44 md:w-48 min-w-0 shrink-0">
+                        <FileType2 className="h-4 w-4 text-gray-400 shrink-0" />
+                        <span
+                          className="truncate text-sm text-gray-700"
+                          title={row.tipo}
+                        >
+                          {row.tipo}
+                        </span>
                       </div>
-                      <span className="w-10 text-right text-sm font-semibold text-gray-800">
-                        {row.cantidad}
-                      </span>
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <div className="flex-1 bg-gray-100 h-5">
+                          <div
+                            className="h-5 bg-primary-active"
+                            style={{
+                              width: `${(row.cantidad / maxByType) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="w-10 text-right text-sm font-semibold text-gray-800 shrink-0">
+                          {row.cantidad}
+                        </span>
+                      </div>
                     </div>
                   ))
                 )}

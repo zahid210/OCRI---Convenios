@@ -19,7 +19,7 @@ export default async function DashboardLayout({
         <UserProvider user={user}>
             <ToastProvider>
                 <ConfirmProvider>
-                    <div className="flex h-screen overflow-hidden bg-slate-50 font-sans text-slate-900">
+                    <div className="flex h-dvh overflow-hidden bg-slate-50 font-sans text-slate-900">
                         <Sidebar />
 
                         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

@@ -32,14 +32,14 @@ export default function OficioEditorModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 sm:p-6"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-2 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="bg-white border border-gray-200 shadow-xl w-full max-w-5xl h-[92vh] flex flex-col overflow-hidden">
-        <div className="bg-surface border-b border-gray-200 px-6 py-4 flex items-center gap-2">
-          <FileText className="h-4 w-4 text-gold" />
+      <div className="bg-white border border-gray-200 shadow-xl w-full max-w-5xl h-[95dvh] sm:h-[92dvh] flex flex-col overflow-hidden">
+        <div className="bg-surface border-b border-gray-200 px-4 sm:px-6 py-3 sm:py-4 flex items-center gap-2">
+          <FileText className="h-4 w-4 text-gold shrink-0" />
           <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-700">
             {title}
           </h2>
@@ -60,7 +60,7 @@ export default function OficioEditorModal({
             onChange={onChange}
           />
         </div>
-        <div className="flex justify-end gap-3 px-6 py-4 border-t border-gray-200 bg-surface">
+        <div className="flex justify-end gap-3 px-4 sm:px-6 py-3 sm:py-4 border-t border-gray-200 bg-surface">
           <button
             type="button"
             onClick={onClose}

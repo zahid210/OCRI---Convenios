@@ -288,7 +288,7 @@ export default function SeguimientoPage() {
 
                         <td className="py-5 px-5">
                           <div className="flex items-center gap-3">
-                            <div className="flex-1 bg-gray-100 h-2">
+                            <div className="flex-1 min-w-[80px] bg-gray-100 h-2">
                               <div
                                 className={`h-2 ${progressColor(row.progreso)} transition-all`}
                                 style={{
@@ -316,7 +316,7 @@ export default function SeguimientoPage() {
                       </tr>
                       {isExpanded && (
                         <tr className="bg-surface-warm">
-                          <td colSpan={6} className="px-10 py-4">
+                          <td colSpan={6} className="px-4 sm:px-6 lg:px-10 py-4">
                             {historicoConcluido ? (
                               <p className="text-sm text-green-700">
                                 Seguimiento concluido: expediente histórico
@@ -402,7 +402,7 @@ export default function SeguimientoPage() {
           const totalPages = data.meta.last_page;
           const pageSizeOptions = [10, 15, 25, 50];
           return (
-            <div className="px-10 py-4 bg-surface border-t border-gray-200">
+            <div className="px-4 sm:px-8 lg:px-10 py-4 bg-surface border-t border-gray-200">
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-600">
                 <div className="flex items-center gap-2">
                   <span>Mostrar</span>

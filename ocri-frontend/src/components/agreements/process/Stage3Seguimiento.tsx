@@ -177,7 +177,7 @@ function DeliverableCard({
         tabIndex={0}
         aria-expanded={expanded}
         aria-controls={`deliverable-${deliverable.id}`}
-        className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-gray-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+        className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 px-4 py-3 cursor-pointer hover:bg-gray-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
         onClick={() => setExpanded(!expanded)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -757,7 +757,7 @@ export default function Stage3Seguimiento({
               <div className="flex flex-wrap items-center gap-2">
                 {planApproved && (
                   <>
-                    <div className="relative">
+                    <div className="relative w-full sm:w-auto">
                       <select
                         value={reportType}
                         onChange={(e) =>
@@ -767,7 +767,7 @@ export default function Stage3Seguimiento({
                               | "INFORME_FINAL",
                           )
                         }
-                        className="appearance-none border border-gray-300 pl-3 pr-10 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
+                        className="appearance-none w-full sm:w-auto border border-gray-300 pl-3 pr-10 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                       >
                         <option value="INFORME_SEMESTRAL">
                           Informe Semestral
@@ -781,7 +781,7 @@ export default function Stage3Seguimiento({
                         value={reportPeriod}
                         onChange={(e) => setReportPeriod(e.target.value)}
                         placeholder="Periodo (ej: 2026-I)"
-                        className="border border-gray-300 px-3 py-1.5 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:border-gold w-40"
+                        className="border border-gray-300 px-3 py-1.5 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:border-gold w-full sm:w-40"
                       />
                     )}
                     <button

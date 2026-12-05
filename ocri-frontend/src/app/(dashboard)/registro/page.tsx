@@ -139,7 +139,7 @@ export default function RegistroPage() {
             <thead>
               <tr className="bg-surface border-b border-gray-200">
                 <th className="py-4 px-5 w-[38%] font-medium uppercase text-[11px] text-gray-600 tracking-wider">
-                  <span className="ml-10">Título / Código</span>
+                  <span className="ml-0 lg:ml-10">Título / Código</span>
                 </th>
                 <th className="py-4 px-5 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
                   Institución
@@ -199,7 +199,7 @@ export default function RegistroPage() {
                       ariaLabel={`Abrir convenio ${agreement.title || agreement.tramite_code || agreement.id}`}
                     >
                       <td className="py-5 px-5">
-                        <div className="flex items-center gap-4 ml-10">
+                        <div className="flex items-center gap-3 sm:gap-4 ml-0 lg:ml-10">
                           <div className="p-2 bg-gray-100 border border-gray-200 text-gray-500 group-hover:text-gray-800 transition-colors shrink-0">
                             <FileText className="h-4 w-4" />
                           </div>
@@ -231,7 +231,7 @@ export default function RegistroPage() {
                       <td className="py-5 px-5 text-center">
                         <div className="flex justify-center">
                           <span
-                            className={`inline-flex items-center px-2.5 py-1 uppercase text-xs border ${cfg.badge}`}
+                            className={`inline-flex items-center px-2.5 py-1 uppercase text-xs border whitespace-nowrap ${cfg.badge}`}
                           >
                             {cfg.label}
                           </span>

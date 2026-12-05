@@ -222,7 +222,7 @@ export default function ConveniosPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-surface border-b border-gray-200">
-                <th className="py-4 pl-10 pr-4 w-[35%] font-medium uppercase text-[11px] text-gray-600 tracking-wider">
+                <th className="py-4 pl-4 sm:pl-6 lg:pl-10 pr-4 w-[35%] font-medium uppercase text-[11px] text-gray-600 tracking-wider">
                   Título / Código
                 </th>
                 <th className="py-4 px-4 w-[25%] font-medium uppercase text-[11px] text-gray-600 tracking-wider">
@@ -237,7 +237,7 @@ export default function ConveniosPage() {
                 <th className="py-4 px-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider text-center whitespace-nowrap">
                   Estado
                 </th>
-                <th className="py-4 pl-4 pr-8 text-right whitespace-nowrap"></th>
+                <th className="py-4 pl-4 pr-4 sm:pr-8 text-right whitespace-nowrap"></th>
               </tr>
             </thead>
 
@@ -282,7 +282,7 @@ export default function ConveniosPage() {
                       onClick={() => router.push(`/convenios/${item.id}`)}
                       ariaLabel={`Abrir convenio ${item.title || item.tramite_code || item.id}`}
                     >
-                      <td className="py-5 pl-10 pr-4">
+                      <td className="py-5 pl-4 sm:pl-6 lg:pl-10 pr-4">
                         <div className="flex items-center gap-4">
                           <div className="p-2 bg-gray-100 border border-gray-200 text-gray-500 group-hover:text-gray-800 transition-colors shrink-0">
                             <FileText className="h-4 w-4" />
@@ -347,7 +347,7 @@ export default function ConveniosPage() {
                         </div>
                       </td>
 
-                      <td className="py-5 pl-4 pr-8 text-right whitespace-nowrap">
+                      <td className="py-5 pl-4 pr-4 sm:pr-8 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           <Link
                             href={`/convenios/${item.id}`}

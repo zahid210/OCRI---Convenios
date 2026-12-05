@@ -168,7 +168,7 @@ export default function Stage2Registro({
                     canManage && (
                         <>
                             {processStatus === 'ENVIADO_A_RECTORADO' && (
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                     <button
                                         onClick={handleApprove}
                                         disabled={isDeciding}

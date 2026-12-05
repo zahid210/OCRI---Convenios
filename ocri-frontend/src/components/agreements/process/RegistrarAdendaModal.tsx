@@ -148,7 +148,7 @@ export default function RegistrarAdendaModal({
       title={`Registrar Adenda (${ADENDA_TYPE_LABELS[adenda.type]})`}
       icon={FileCheck}
       tone="gold"
-      size="lg"
+      size={updateResponsables ? "2xl" : "lg"}
       footer={
         <>
           <button
@@ -276,7 +276,7 @@ export default function RegistrarAdendaModal({
                         <ChevronDown className="h-3.5 w-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-500" />
                       </div>
                     </div>
-                    <div className="col-span-6 sm:col-span-2">
+                    <div className="col-span-12 sm:col-span-2">
                       <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                         Email
                       </label>
@@ -290,7 +290,7 @@ export default function RegistrarAdendaModal({
                         className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                       />
                     </div>
-                    <div className="col-span-4 sm:col-span-2">
+                    <div className="col-span-9 sm:col-span-2">
                       <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                         Teléfono
                       </label>
@@ -303,7 +303,7 @@ export default function RegistrarAdendaModal({
                         className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                       />
                     </div>
-                    <div className="col-span-2 sm:col-span-1 flex justify-end">
+                    <div className="col-span-3 sm:col-span-1 flex justify-end">
                       {responsables.length > 1 && (
                         <button
                           type="button"

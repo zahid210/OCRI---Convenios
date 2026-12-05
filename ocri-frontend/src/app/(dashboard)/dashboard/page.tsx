@@ -28,9 +28,6 @@ interface Agreement {
   resolution_number?: string | null;
   tramite_code?: string | null;
   title?: string;
-  agreement_types?: {
-    name?: string;
-  };
   institutions?: {
     name?: string;
     country?: string;
@@ -194,22 +191,19 @@ export default function DashboardPage() {
           </div>
 
           <div className="overflow-x-auto flex-1 p-4">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full sm:table-fixed text-left border-collapse">
               <thead>
                 <tr className="bg-surface border-y border-gray-200">
-                  <th className="py-3 px-4 text-sm font-medium text-gray-600">
+                  <th className="py-3 px-4 text-sm font-medium text-gray-600 sm:w-[40%] md:w-[32%]">
                     Convenio / Código
                   </th>
-                  <th className="py-3 px-4 text-sm font-medium text-gray-600">
-                    Tipo
-                  </th>
-                  <th className="py-3 px-4 text-sm font-medium text-gray-600 hidden sm:table-cell">
+                  <th className="py-3 px-4 text-sm font-medium text-gray-600 hidden sm:table-cell sm:w-[36%] md:w-[32%]">
                     Institución
                   </th>
-                  <th className="py-3 px-4 text-sm font-medium text-gray-600 hidden md:table-cell">
+                  <th className="py-3 px-4 text-sm font-medium text-gray-600 hidden md:table-cell md:w-[18%]">
                     País
                   </th>
-                  <th className="py-3 px-4 text-sm font-medium text-gray-600">
+                  <th className="py-3 px-4 text-sm font-medium text-gray-600 sm:w-[24%] md:w-[18%]">
                     Estado
                   </th>
                 </tr>
@@ -217,7 +211,7 @@ export default function DashboardPage() {
               <tbody className="divide-y divide-gray-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-gray-500">
+                    <td colSpan={4} className="py-8 text-center text-gray-500">
                       <div className="flex justify-center items-center gap-2">
                         <Loader2 className="h-5 w-5 animate-spin text-gold" />
                         <span className="text-sm">Cargando registros...</span>
@@ -227,7 +221,7 @@ export default function DashboardPage() {
                 ) : recentAgreements.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={5}
+                      colSpan={4}
                       className="py-8 text-center text-sm text-gray-500"
                     >
                       No se encontraron registros recientes.
@@ -278,29 +272,34 @@ export default function DashboardPage() {
                         onClick={() => router.push(`/convenios/${agreement.id}`)}
                         ariaLabel={`Abrir convenio ${agreement.title || agreement.resolution_number || agreement.id}`}
                       >
-                        <td className="py-3 px-4 text-sm text-gray-800">
+                        <td className="py-3.5 px-4 text-sm text-gray-800">
                           <span
-                            className="block line-clamp-2 min-w-0"
+                            className="block truncate min-w-0"
                             title={agreement.title}
                           >
                             {agreement.title || `Convenio #${agreement.id}`}
                           </span>
                           {getAgreementCode(agreement) && (
-                            <span className="block text-[11px] font-mono text-primary-hover font-semibold">
+                            <span className="block truncate text-[11px] font-mono text-primary-hover font-semibold">
                               {getAgreementCode(agreement)}
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-sm text-gray-600">
-                          {agreement.agreement_types?.name || "—"}
+                        <td className="py-3.5 px-4 text-sm text-gray-600 hidden sm:table-cell">
+                          <span
+                            className="block truncate min-w-0"
+                            title={agreement.institutions?.name || undefined}
+                          >
+                            {agreement.institutions?.name || "No especificada"}
+                          </span>
                         </td>
-                        <td className="py-3 px-4 text-sm text-gray-600 hidden sm:table-cell">
-                          {agreement.institutions?.name || "No especificada"}
-                        </td>
-                        <td className="py-3 px-4 text-sm text-gray-600 hidden md:table-cell">
+                        <td
+                          className="py-3.5 px-4 text-sm text-gray-600 hidden md:table-cell truncate"
+                          title={agreement.institutions?.country || undefined}
+                        >
                           {agreement.institutions?.country || "N/D"}
                         </td>
-                        <td className="py-3 px-4">
+                        <td className="py-3.5 px-4 whitespace-nowrap">
                           <span
                             className={`inline-block px-2 py-1 text-xs border ${stateBadge}`}
                           >

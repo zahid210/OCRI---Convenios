@@ -283,14 +283,14 @@ export default function DependenciasPage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-surface border-b border-gray-200">
-                  <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider pl-10 w-48">
+                  <th className="py-4 pl-4 pr-3 sm:pl-10 font-medium uppercase text-[11px] text-gray-600 tracking-wider w-36 sm:w-48">
                     Código
                   </th>
-                  <th className="py-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
+                  <th className="py-4 px-3 sm:px-4 font-medium uppercase text-[11px] text-gray-600 tracking-wider">
                     Nombre
                   </th>
                   {canManage(user) && (
-                    <th className="py-4 text-right pr-10 w-60"></th>
+                    <th className="py-4 text-right pl-3 pr-4 sm:pr-10 w-44 sm:w-60"></th>
                   )}
                 </tr>
               </thead>
@@ -301,14 +301,14 @@ export default function DependenciasPage() {
                     key={dep.id}
                     className="group hover:bg-gray-50 transition-colors"
                   >
-                    <td className="py-4 pl-10">
+                    <td className="py-4 pl-4 pr-3 sm:pl-10 whitespace-nowrap">
                       <span className="font-mono text-xs text-gray-800 bg-gray-50 px-2 py-0.5 border border-gray-200">
                         {dep.code}
                       </span>
                     </td>
-                    <td className="py-4 text-sm text-gray-800">{dep.name}</td>
+                    <td className="py-4 px-3 sm:px-4 text-sm text-gray-800">{dep.name}</td>
                     {canManage(user) && (
-                      <td className="py-4 pr-10">
+                      <td className="py-4 pl-3 pr-4 sm:pr-10 whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
@@ -345,7 +345,7 @@ export default function DependenciasPage() {
       {/* Modal Crear / Editar */}
       {showForm && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) closeForm();
           }}
@@ -356,7 +356,7 @@ export default function DependenciasPage() {
             aria-modal="true"
             aria-labelledby="dep-modal-title"
             onKeyDown={handleModalKeyDown}
-            className="bg-white border border-gray-200 shadow-xl max-w-lg w-full mx-4"
+            className="bg-white border border-gray-200 shadow-xl max-w-lg w-full max-h-[90dvh] overflow-y-auto"
           >
             <div className="bg-surface border-b border-gray-200 px-6 py-4 flex items-center gap-2">
               <Network className="h-4 w-4 text-gold" />

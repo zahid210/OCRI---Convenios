@@ -167,7 +167,7 @@ function useActiveHref() {
     return { activeHref };
 }
 
-export function NavTree() {
+export function NavTree({ onNavigate }: { onNavigate?: () => void } = {}) {
     const { activeHref } = useActiveHref();
     const user = useUser();
 
@@ -256,6 +256,7 @@ export function NavTree() {
                                         <Link
                                             key={branch.href}
                                             href={branch.href}
+                                            onClick={onNavigate}
                                             className={cn(
                                                 'flex items-center gap-3 border-l-4 py-2 pl-10 pr-6 text-[13px] font-medium transition-all duration-150',
                                                 isActive

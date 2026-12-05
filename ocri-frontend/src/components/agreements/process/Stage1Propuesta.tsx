@@ -689,7 +689,7 @@ export default function Stage1Propuesta({
           <SectionCard title="Documentos para Rectorado" icon={FileCheck}>
             <div className="space-y-3">
               {/* 1. Expediente Técnico */}
-              <div className="flex items-center justify-between p-3 border border-gray-200 bg-gray-50">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 border border-gray-200 bg-gray-50">
                 <div className="flex items-center gap-3 min-w-0">
                   {hasExpediente ? (
                     <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
@@ -728,7 +728,7 @@ export default function Stage1Propuesta({
               </div>
 
               {/* 2. Oficio de Respuesta a Rectorado */}
-              <div className="flex items-center justify-between p-3 border border-gray-200 bg-gray-50">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 border border-gray-200 bg-gray-50">
                 <div className="flex items-center gap-3 min-w-0">
                   {hasOficioRectorado ? (
                     <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
@@ -761,7 +761,7 @@ export default function Stage1Propuesta({
               </div>
 
               {/* 3. Propuesta de Convenio para Firmar */}
-              <div className="flex items-center justify-between p-3 border border-gray-200 bg-gray-50">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 border border-gray-200 bg-gray-50">
                 <div className="flex items-center gap-3 min-w-0">
                   {hasPropuestaFirma ? (
                     <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0" />
@@ -796,7 +796,7 @@ export default function Stage1Propuesta({
                 )}
               </div>
               {allRectoradoReady && autoSendFailed && (
-                <div className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   <span>
                     No se pudo completar el envío automático a Rectorado.
                   </span>
@@ -1066,7 +1066,7 @@ export default function Stage1Propuesta({
                           </>
                         }
                       detail={
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                           <div>
                             <span className="text-xs font-semibold uppercase text-gray-500">
                               Código:
@@ -1102,7 +1102,7 @@ export default function Stage1Propuesta({
                             </div>
                           )}
                           {req.observations && (
-                            <div className="col-span-2">
+                            <div className="sm:col-span-2">
                               <span className="text-xs font-semibold uppercase text-red-600">
                                 Observación:
                               </span>{" "}
@@ -1150,7 +1150,7 @@ export default function Stage1Propuesta({
                       }
                       actions={null}
                       detail={
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                           <div>
                             <span className="text-xs font-semibold uppercase text-gray-500">
                               Código:
@@ -1196,7 +1196,7 @@ export default function Stage1Propuesta({
                             </div>
                           )}
                           {req.observations && (
-                            <div className="col-span-2">
+                            <div className="sm:col-span-2">
                               <span className="text-xs font-semibold uppercase text-gray-500">
                                 Observaciones:
                               </span>{" "}
@@ -1225,7 +1225,7 @@ export default function Stage1Propuesta({
             No hay documentos registrados en el proceso.
           </div>
         ) : (
-          <div className="overflow-x-auto -m-6">
+          <div className="overflow-x-auto -m-4 sm:-m-6">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-surface border-b border-gray-200">

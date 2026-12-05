@@ -555,7 +555,7 @@ export default function CreatePropuestaPage() {
               </div>
             </div>
             {dictamenFile && (
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
                 <button
                   type="button"
                   onClick={() => setIsDictamenPreviewOpen(true)}
@@ -813,7 +813,7 @@ export default function CreatePropuestaPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-200">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-4 border-t border-gray-200">
           {user?.role !== "asistente" && (
           <Link
             href="/propuestas"

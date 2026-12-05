@@ -180,7 +180,7 @@ export default function RegistrarConvenioModal({
           <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500 mb-2">
             Vigencia
           </h3>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold uppercase text-gray-500 mb-1">
                 Fecha de inicio <span className="text-red-500">*</span>
@@ -226,7 +226,10 @@ export default function RegistrarConvenioModal({
           </h3>
           <div className="space-y-3">
             {responsables.map((resp, idx) => (
-              <div key={idx} className="grid grid-cols-12 gap-2 items-end">
+              <div
+                key={idx}
+                className="grid grid-cols-12 gap-2 items-end border border-gray-200 p-3 sm:border-0 sm:p-0"
+              >
                 <div className="col-span-12 sm:col-span-3">
                   <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                     Nombre <span className="text-red-500">*</span>
@@ -240,7 +243,7 @@ export default function RegistrarConvenioModal({
                     placeholder="Nombre completo"
                   />
                 </div>
-                <div className="col-span-4 sm:col-span-2">
+                <div className="col-span-6 sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                     Cargo
                   </label>
@@ -253,7 +256,7 @@ export default function RegistrarConvenioModal({
                     placeholder="Coordinador"
                   />
                 </div>
-                <div className="col-span-4 sm:col-span-2">
+                <div className="col-span-6 sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                     Entidad
                   </label>
@@ -265,15 +268,15 @@ export default function RegistrarConvenioModal({
                           side: e.target.value as "UNCP" | "CONTRAPARTE",
                         })
                       }
-                      className="appearance-none w-full border border-gray-300 pl-3 pr-10 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
+                      className="appearance-none w-full border border-gray-300 pl-2 pr-8 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                     >
                       <option value="UNCP">UNCP</option>
                       <option value="CONTRAPARTE">Contraparte</option>
                     </select>
-                    <ChevronDown className="h-4 w-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-500" />
+                    <ChevronDown className="h-4 w-4 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-500" />
                   </div>
                 </div>
-                <div className="col-span-4 sm:col-span-2">
+                <div className="col-span-12 sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                     Email
                   </label>
@@ -287,7 +290,7 @@ export default function RegistrarConvenioModal({
                     className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                   />
                 </div>
-                <div className="col-span-3 sm:col-span-2">
+                <div className="col-span-9 sm:col-span-2">
                   <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                     Teléfono
                   </label>
@@ -300,7 +303,7 @@ export default function RegistrarConvenioModal({
                     className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                   />
                 </div>
-                <div className="col-span-4 sm:col-span-1">
+                <div className="col-span-3 sm:col-span-1">
                   <button
                     type="button"
                     onClick={() =>
