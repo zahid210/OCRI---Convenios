@@ -55,12 +55,14 @@ export function DateInput({
 }) {
   const pickerRef = useRef<HTMLInputElement>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
+  const [blurWarning, setBlurWarning] = useState(false);
 
   const displayValue = editingText !== null ? editingText : isoToDisplay(value);
 
   const handleTextChange = (raw: string) => {
     const masked = maskDdMmYyyy(raw);
     setEditingText(masked);
+    setBlurWarning(false);
     if (!masked) {
       onChange('');
       return;
@@ -84,6 +86,19 @@ export function DateInput({
     return false;
   })();
 
+  const handleBlur = () => {
+    if (editingText && editingText.length > 0) {
+      const iso = displayToIso(editingText);
+      const outOfRange = Boolean(
+        iso && ((min && iso < min) || (max && iso > max)),
+      );
+      if (!iso || outOfRange) {
+        setBlurWarning(true);
+      }
+    }
+    setEditingText(null);
+  };
+
   const openPicker = () => {
     if (disabled) return;
     const el = pickerRef.current;
@@ -97,43 +112,51 @@ export function DateInput({
   };
 
   return (
-    <div className="relative flex items-center">
-      <input
-        type="text"
-        inputMode="numeric"
-        value={displayValue}
-        onChange={(e) => handleTextChange(e.target.value)}
-        onBlur={() => setEditingText(null)}
-        disabled={disabled}
-        placeholder={placeholder}
-        maxLength={10}
-        className={`${className} pr-9 ${isInvalidManual ? 'border-red-400 focus:border-red-500' : ''}`}
-      />
-      <button
-        type="button"
-        onClick={openPicker}
-        disabled={disabled}
-        tabIndex={-1}
-        aria-label="Seleccionar fecha"
-        className="absolute right-2.5 text-gray-400 hover:text-gray-600 disabled:opacity-50 cursor-pointer"
-      >
-        <Calendar className="h-4 w-4" />
-      </button>
-      <input
-        ref={pickerRef}
-        type="date"
-        value={value}
-        min={min}
-        max={max}
-        disabled={disabled}
-        tabIndex={-1}
-        aria-hidden="true"
-        onChange={(e) => {
-          setEditingText(null);
-          onChange(e.target.value);
-        }}
-        className="sr-only"
-      />
+    <div>
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          inputMode="numeric"
+          value={displayValue}
+          onChange={(e) => handleTextChange(e.target.value)}
+          onBlur={handleBlur}
+          disabled={disabled}
+          placeholder={placeholder}
+          maxLength={10}
+          className={`${className} pr-9 ${isInvalidManual || blurWarning ? 'border-red-400 focus:border-red-500' : ''}`}
+        />
+        <button
+          type="button"
+          onClick={openPicker}
+          disabled={disabled}
+          tabIndex={-1}
+          aria-label="Seleccionar fecha"
+          className="absolute right-2.5 text-gray-400 hover:text-gray-600 disabled:opacity-50 cursor-pointer"
+        >
+          <Calendar className="h-4 w-4" />
+        </button>
+        <input
+          ref={pickerRef}
+          type="date"
+          value={value}
+          min={min}
+          max={max}
+          disabled={disabled}
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            setEditingText(null);
+            setBlurWarning(false);
+            onChange(e.target.value);
+          }}
+          className="sr-only"
+        />
+      </div>
+      {blurWarning && (
+        <p className="mt-1 text-[11px] text-red-600">
+          Fecha inválida o fuera de rango; se conservó el valor anterior.
+        </p>
+      )}
     </div>
   );
 }

@@ -5,7 +5,11 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { ProcessStatus, serializeBigInt } from '../common/process.constants';
+import {
+  CONVENTION_STATUSES,
+  ProcessStatus,
+  serializeBigInt,
+} from '../common/process.constants';
 import {
   isRestrictedRole,
   redactAgreementForViewer,
@@ -173,6 +177,9 @@ export class InstitutionsService {
     }
 
     const restricted = isRestrictedRole(role);
+    const countedStatuses = restricted
+      ? (restrictStatusList({ in: CONVENTION_STATUSES }) as ProcessStatus[])
+      : CONVENTION_STATUSES;
 
     const [data, total] = await Promise.all([
       this.prisma.institutions.findMany({
@@ -183,15 +190,13 @@ export class InstitutionsService {
         include: {
           _count: {
             select: {
-              agreements: restricted
-                ? {
-                    where: {
-                      process_status: {
-                        in: restrictStatusList(undefined) as ProcessStatus[],
-                      },
-                    },
-                  }
-                : true,
+              agreements: {
+                where: {
+                  process_status: {
+                    in: countedStatuses,
+                  },
+                },
+              },
             },
           },
         },

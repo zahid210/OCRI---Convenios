@@ -59,8 +59,9 @@ const VIGENCIA_CONFIG: Record<
 };
 
 function effectiveStatus(item: ExpirationTrackingItem): string {
-  if (item.validity_status === "RESCINDIDO") return "Rescindido".toUpperCase();
+  if (item.validity_status === "RESCINDIDO") return "RESCINDIDO";
   if (item.validity_status === "SUSPENDIDO") return "SUSPENDIDO";
+  if (item.validity_status === "VENCIDO") return "VENCIDO";
   return item.temporal_status;
 }
 

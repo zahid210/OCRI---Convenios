@@ -83,3 +83,6 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: ""
           API_PROXY_URL: http://localhost:4000
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true

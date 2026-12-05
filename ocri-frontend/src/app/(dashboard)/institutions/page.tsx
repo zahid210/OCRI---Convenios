@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, type SyntheticEvent } from "react";
+import { Suspense, useState, useEffect, type SyntheticEvent } from "react";
+import { useSearchParams } from "next/navigation";
 import { InstitutionItem, InstitutionListResponse } from "@/types/agreements";
 import { fetcher } from "@/lib/api";
 import { useUser } from "@/components/user-provider";
@@ -21,15 +22,26 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-export default function InstitutionsIndexPage() {
+function InstitutionsIndexContent() {
+  const searchParams = useSearchParams();
+  const urlQuery = (searchParams.get("search") ?? "").trim();
+
   const [data, setData] = useState<InstitutionListResponse | null>(null);
   const [countries, setCountries] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [activeSearch, setActiveSearch] = useState("");
+  const [search, setSearch] = useState(urlQuery);
+  const [activeSearch, setActiveSearch] = useState(urlQuery);
+  const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(12);
+
+  if (urlQuery !== prevUrlQuery) {
+    setPrevUrlQuery(urlQuery);
+    setSearch(urlQuery);
+    setActiveSearch(urlQuery);
+    setPage(1);
+  }
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingInstitution, setEditingInstitution] =
@@ -53,19 +65,8 @@ export default function InstitutionsIndexPage() {
     }
     void loadCountries();
 
-    const initialQuery = new URLSearchParams(window.location.search)
-      .get("search")
-      ?.trim();
-    const timer = initialQuery
-      ? window.setTimeout(() => {
-          setSearch(initialQuery);
-          setActiveSearch(initialQuery);
-        }, 0)
-      : undefined;
-
     return () => {
       isMounted = false;
-      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -463,5 +464,13 @@ export default function InstitutionsIndexPage() {
         />
       )}
     </div>
+  );
+}
+
+export default function InstitutionsIndexPage() {
+  return (
+    <Suspense fallback={null}>
+      <InstitutionsIndexContent />
+    </Suspense>
   );
 }

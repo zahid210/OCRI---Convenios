@@ -376,7 +376,10 @@ function DeliverableCard({
       )}
       </div>
 
-      {canManage && onDelete && deliverable.type !== "PLAN_DE_TRABAJO" && (
+      {canManage &&
+        onDelete &&
+        deliverable.type !== "PLAN_DE_TRABAJO" &&
+        deliverable.status !== "REGISTRADO" && (
         <button
           type="button"
           onClick={() => void onDelete(deliverable)}
@@ -547,7 +550,11 @@ export default function Stage3Seguimiento({
   const handleRequestReport = async () => {
     setIsRequestingReport(true);
     try {
-      await requestReport(agreementId, reportType, reportPeriod || undefined);
+      await requestReport(
+        agreementId,
+        reportType,
+        reportType === "INFORME_SEMESTRAL" ? reportPeriod || undefined : undefined,
+      );
       toast.success(
         reportType === "INFORME_SEMESTRAL"
           ? "Informe Semestral solicitado."

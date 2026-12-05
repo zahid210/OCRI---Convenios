@@ -428,6 +428,30 @@ export class AgreementsService {
       throw new NotFoundException(`Convenio con ID #${id} no encontrado`);
     }
 
+    const REGISTERED_LOCKED_STATUSES: ProcessStatus[] = [
+      'REGISTRADO',
+      'PUBLICADO',
+      'EN_SEGUIMIENTO',
+      'SEGUIMIENTO_CONCLUIDO',
+    ];
+    const touchesLockedAgreementFields =
+      dto.title !== undefined ||
+      dto.name !== undefined ||
+      dto.resolution_number !== undefined ||
+      dto.start_date !== undefined ||
+      dto.end_date !== undefined ||
+      dto.institution_id !== undefined ||
+      dto.agreement_type_id !== undefined;
+
+    if (
+      REGISTERED_LOCKED_STATUSES.includes(current.process_status) &&
+      touchesLockedAgreementFields
+    ) {
+      throw new BadRequestException(
+        'Un convenio ya registrado no puede modificar sus datos ni fechas de vigencia; realice los cambios mediante una Adenda.',
+      );
+    }
+
     const data: Prisma.agreementsUpdateInput = {
       updated_at: new Date(),
     };
@@ -448,6 +472,12 @@ export class AgreementsService {
         ? normalizeAgreementCode(dto.resolution_number)
         : '';
       data.resolution_number = normalized || null;
+      // En convenios ya formalizados, `tramite_code` y `resolution_number`
+      // comparten el código oficial para que Seguimiento, Reportes y
+      // Notificaciones reflejen siempre la corrección.
+      if (CONVENTION_STATUSES.includes(current.process_status)) {
+        data.tramite_code = normalized || null;
+      }
     }
     if (dto.start_date !== undefined)
       data.start_date = dto.start_date ? toUtcDateOnly(dto.start_date) : null;

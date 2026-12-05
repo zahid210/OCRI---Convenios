@@ -148,7 +148,8 @@ export class AuthService {
 
     try {
       const user = await this.validateUser(email, loginDto.password);
-      this.ipAttempts.delete(globalIpKey);
+      // No se limpia `globalIpKey`: evita que un atacante con una cuenta válida
+      // reinicie el contador global de su IP entre ciclos de password spraying.
       this.failedAttempts.delete(ipKey);
       this.failedAttempts.delete(emailKey);
 

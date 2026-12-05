@@ -240,11 +240,14 @@ function sameOriginOrNoOrigin(request: NextRequest): boolean {
             : request.headers.get("host"),
     );
 
+    const expectedProtocol = isSecureRequest(request) ? "https:" : "http:";
+
     const origin = request.headers.get("origin");
     if (origin) {
         try {
             const parsed = new URL(origin);
             return (
+                parsed.protocol === expectedProtocol &&
                 normalizeHostHeader(parsed.host) !== null &&
                 normalizeHostHeader(parsed.host) === reqHost
             );
@@ -258,6 +261,7 @@ function sameOriginOrNoOrigin(request: NextRequest): boolean {
         try {
             const parsed = new URL(referer);
             return (
+                parsed.protocol === expectedProtocol &&
                 normalizeHostHeader(parsed.host) !== null &&
                 normalizeHostHeader(parsed.host) === reqHost
             );

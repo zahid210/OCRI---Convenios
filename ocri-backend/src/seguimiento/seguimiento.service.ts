@@ -29,6 +29,7 @@ export interface TrackingRow {
   expediente: string;
   titulo: string;
   tramite_code: string | null;
+  resolution_number: string | null;
   institucion: string;
   pais: string;
   process_status: string;
@@ -178,6 +179,7 @@ export class SeguimientoService {
       expediente: a.tramite_code || a.resolution_number || `Trámite #${a.id}`,
       titulo: a.title,
       tramite_code: a.tramite_code,
+      resolution_number: a.resolution_number,
       institucion: a.institutions?.name || 'No especificada',
       pais: a.institutions?.country || 'PERÚ',
       process_status: a.process_status,

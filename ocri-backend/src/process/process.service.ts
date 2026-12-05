@@ -614,6 +614,7 @@ export class ProcessService {
           applicant_email: null,
           applicant_unit: null,
           rectorate_oficio_number: null,
+          observations: null,
           responsables: [],
         }
       : agreement;
@@ -3144,6 +3145,7 @@ export class ProcessService {
     const initialValidity =
       toUtcDateOnly(endDate) < utcToday() ? 'VENCIDO' : 'VIGENTE';
     let priorSignedDocs: Array<{ id: bigint; file_path: string }> = [];
+    let savedSignedPath: string | null = null;
 
     await this.withStoredFile(
       file,
@@ -3153,6 +3155,7 @@ export class ProcessService {
         created_at: agreement.created_at,
       },
       async (tx, relPath) => {
+        savedSignedPath = relPath ?? null;
         // Código/resolución única (chequeo transaccional contra carreras)
         const duplicated = await tx.agreements.findFirst({
           where: {
@@ -3341,7 +3344,7 @@ export class ProcessService {
 
     // Purga cualquier CONVENIO_FIRMADO previo (subido en decisión de Rectorado).
     for (const prev of priorSignedDocs) {
-      if (prev.file_path) {
+      if (prev.file_path && prev.file_path !== savedSignedPath) {
         try {
           await this.storage.removeRel(prev.file_path);
         } catch {
@@ -3411,6 +3414,22 @@ export class ProcessService {
     ) {
       throw new BadRequestException(
         'La vigencia solo se administra sobre convenios registrados.',
+      );
+    }
+
+    const today = utcToday();
+    const endDateOnly = agreement.end_date
+      ? toUtcDateOnly(agreement.end_date)
+      : null;
+
+    if (validity === 'VENCIDO' && (!endDateOnly || endDateOnly >= today)) {
+      throw new BadRequestException(
+        'Solo se puede marcar como Vencido un convenio cuya fecha de fin ya venció. Para cierres anticipados utilice Suspendido o Rescindido.',
+      );
+    }
+    if (validity === 'VIGENTE' && endDateOnly && endDateOnly < today) {
+      throw new BadRequestException(
+        'No se puede marcar como Vigente un convenio con fecha de fin vencida. Actualice la fecha de fin o registre una adenda de prórroga.',
       );
     }
 

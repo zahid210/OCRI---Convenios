@@ -186,10 +186,14 @@ function ReportAlertTable({
                       }`}
                     >
                       {row.dias_restantes === null
-                        ? "—"
+                        ? isWarning
+                          ? "—"
+                          : "Vencido"
                         : isWarning
                           ? `${row.dias_restantes} días restantes`
-                          : `Hace ${Math.abs(row.dias_restantes)} días`}
+                          : row.dias_restantes < 0
+                            ? `Hace ${Math.abs(row.dias_restantes)} días`
+                            : "Vencido"}
                     </span>
                   </td>
                 </ClickableTableRow>
@@ -355,12 +359,16 @@ export default function ReportsPage() {
       color: "text-gray-800",
       icon: Layers,
     },
-    {
-      label: "En Trámite",
-      value: summary?.en_tramite ?? 0,
-      color: "text-gray-600",
-      icon: CalendarClock,
-    },
+    ...(!isViewer && filters.status === "En Trámite"
+      ? [
+          {
+            label: "En Trámite",
+            value: summary?.en_tramite ?? 0,
+            color: "text-gray-600",
+            icon: CalendarClock,
+          },
+        ]
+      : []),
     {
       label: "Vigentes",
       value: summary?.vigentes ?? 0,

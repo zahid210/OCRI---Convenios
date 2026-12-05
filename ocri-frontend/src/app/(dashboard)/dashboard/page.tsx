@@ -255,10 +255,10 @@ export default function DashboardPage() {
                       ? "Rescindido"
                       : isSuspended
                         ? "Suspendido"
-                        : agreement.temporal_status === "POR_VENCER"
-                          ? "Por vencer"
-                          : isExpired
-                            ? "Vencido"
+                        : isExpired
+                          ? "Vencido"
+                          : agreement.temporal_status === "POR_VENCER"
+                            ? "Por vencer"
                             : agreement.temporal_status === "SIN_FECHA"
                               ? "Sin fecha"
                               : "Vigente";

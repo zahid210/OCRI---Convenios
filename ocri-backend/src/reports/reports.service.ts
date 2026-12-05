@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { FilterReportsDto, REPORT_STATUSES } from './dto/filter-reports.dto';
 import {
+  CONVENTION_STATUSES,
   deriveTemporalStatus,
   EXPIRATION_WARNING_DAYS,
   IN_FLIGHT_STATUSES,
@@ -29,13 +30,7 @@ const TEMPORAL_STATUS_LABEL: Record<string, string> = {
 const IN_FLIGHT = [...IN_FLIGHT_STATUSES];
 
 /** Estados posteriores a la suscripción del convenio. */
-const POST_SIGN_STATUSES: ProcessStatus[] = [
-  'SUSCRITO',
-  'REGISTRADO',
-  'PUBLICADO',
-  'EN_SEGUIMIENTO',
-  'SEGUIMIENTO_CONCLUIDO',
-];
+const POST_SIGN_STATUSES: ProcessStatus[] = [...CONVENTION_STATUSES];
 
 type AgreementWithRelations = Prisma.agreementsGetPayload<{
   include: {
@@ -105,7 +100,9 @@ export class ReportsService {
       where.validity_status = 'RESCINDIDO';
     } else if (filter.status === 'Sin Fecha') {
       where.process_status = { in: POST_SIGN_STATUSES };
-      where.validity_status = { notIn: ['SUSPENDIDO', 'RESCINDIDO'] };
+      where.validity_status = {
+        notIn: ['SUSPENDIDO', 'RESCINDIDO', 'VENCIDO'],
+      };
       where.end_date = null;
     } else if (
       filter.status === 'Vigente' ||
@@ -138,6 +135,10 @@ export class ReportsService {
         where.validity_status = { notIn: ['SUSPENDIDO', 'RESCINDIDO'] };
         where.OR = [{ validity_status: 'VENCIDO' }, { end_date: { lt: now } }];
       }
+    } else {
+      // Sin filtro de estado: el reporte y el Excel contabilizan únicamente
+      // convenios formalizados (excluye propuestas en trámite y no suscritas).
+      where.process_status = { in: POST_SIGN_STATUSES };
     }
 
     // Confinamiento de lectura por rol (Fase 5 · H5.1): el `viewer` nunca debe
@@ -405,13 +406,26 @@ export class ReportsService {
       '% del Total',
       'Condición Operativa',
     ]);
-    wsResumen.addDataRows([
-      [
-        { value: 'En Trámite (propuestas)', tone: 'bold' },
-        summary.en_tramite,
-        { value: formatPct(summary.en_tramite, total), tone: 'right' },
-        { value: 'En evaluación técnica / Rectorado', tone: 'neutral' },
-      ],
+    const includeProposalRows =
+      !isRestrictedRole(role) &&
+      (filter.status === 'En Trámite' || filter.status === 'No Suscrito');
+    const summaryRows: RowCellInput[][] = [
+      ...(includeProposalRows
+        ? [
+            [
+              { value: 'En Trámite (propuestas)', tone: 'bold' as const },
+              summary.en_tramite,
+              {
+                value: formatPct(summary.en_tramite, total),
+                tone: 'right' as const,
+              },
+              {
+                value: 'En evaluación técnica / Rectorado',
+                tone: 'neutral' as const,
+              },
+            ],
+          ]
+        : []),
       [
         { value: 'Vigentes', tone: 'bold' },
         summary.vigentes,
@@ -436,12 +450,19 @@ export class ReportsService {
         { value: formatPct(summary.vencidos, total), tone: 'right' },
         { value: 'Vigencia concluida', tone: 'danger' },
       ],
-      [
-        { value: 'No suscritos', tone: 'bold' },
-        summary.no_suscritos,
-        { value: formatPct(summary.no_suscritos, total), tone: 'right' },
-        { value: 'Propuesta desestimada', tone: 'danger' },
-      ],
+      ...(includeProposalRows
+        ? [
+            [
+              { value: 'No suscritos', tone: 'bold' as const },
+              summary.no_suscritos,
+              {
+                value: formatPct(summary.no_suscritos, total),
+                tone: 'right' as const,
+              },
+              { value: 'Propuesta desestimada', tone: 'danger' as const },
+            ],
+          ]
+        : []),
       [
         { value: 'Sin fecha de vigencia', tone: 'bold' },
         sinFecha,
@@ -460,7 +481,8 @@ export class ReportsService {
         { value: formatPct(rescindidos, total), tone: 'right' },
         { value: 'Convenio dejado sin efecto', tone: 'danger' },
       ],
-    ]);
+    ];
+    wsResumen.addDataRows(summaryRows);
     wsResumen.addTotalRow([
       'TOTAL DE CONVENIOS REGISTRADOS',
       total,
@@ -604,10 +626,14 @@ export class ReportsService {
           typeof r.dias_restantes === 'number' ? r.dias_restantes : null;
         const badgeText =
           days === null
-            ? '—'
+            ? isWarning
+              ? '—'
+              : 'Vencido'
             : isWarning
               ? `${days} días restantes`
-              : `Hace ${Math.abs(days)} días`;
+              : days < 0
+                ? `Hace ${Math.abs(days)} días`
+                : 'Vencido';
 
         const cells: RowCellInput[] = [
           { value: r.expediente ?? '', tone: 'bold' },

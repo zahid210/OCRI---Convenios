@@ -59,14 +59,19 @@ export default function CargarOficioModal({
       toast.error("Debe indicar el N° de Oficio.");
       return;
     }
+    if (!sentDate.trim()) {
+      toast.error("Debe indicar la fecha de envío.");
+      return;
+    }
     if (!request) return;
     setIsUploading(true);
     try {
       await onUpload(request.id, oficioFile, {
         sent_via: sendVia,
-        adesa_number: adesaNumber.trim() || undefined,
+        adesa_number:
+          sendVia === "ADESA" ? adesaNumber.trim() || undefined : undefined,
         oficio_number: oficioNumber.trim(),
-        sent_at: sentDate || undefined,
+        sent_at: sentDate,
       });
     } catch {
       /* el error ya se notifica en el padre; el modal permanece abierto */

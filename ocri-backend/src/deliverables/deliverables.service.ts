@@ -1342,6 +1342,12 @@ export class DeliverablesService {
       );
     }
 
+    if (deliverable.status === 'REGISTRADO') {
+      throw new BadRequestException(
+        'No se puede eliminar un informe que ya fue aprobado y registrado.',
+      );
+    }
+
     const filePaths = deliverable.documents
       .map((d) => d.file_path)
       .filter(Boolean);

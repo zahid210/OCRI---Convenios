@@ -80,6 +80,7 @@ export default function InstitutionModal({
 
   const resetForm = () => {
     setName("");
+    setType("Publica");
     setCustomCountry("");
     setIsCustomCountry(false);
     if (countries && countries.length > 0) {

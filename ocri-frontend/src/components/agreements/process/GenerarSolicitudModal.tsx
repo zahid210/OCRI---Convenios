@@ -29,10 +29,12 @@ export default function GenerarSolicitudModal({
   const [oficioNumber, setOficioNumber] = useState("");
   const [oficioHtml, setOficioHtml] = useState("");
   const [oficioCss, setOficioCss] = useState("");
+  const oficioNumberRef = useRef(oficioNumber);
 
   useEffect(() => {
     toastRef.current = toast;
     onCancelRef.current = onCancel;
+    oficioNumberRef.current = oficioNumber;
   });
 
   useEffect(() => {
@@ -45,9 +47,15 @@ export default function GenerarSolicitudModal({
           css?: string;
           oficio_number?: string;
         };
-        setOficioHtml(payload.html ?? "");
+        const rawHtml = payload.html ?? "";
+        const typedNumber = oficioNumberRef.current.trim();
+        if (typedNumber) {
+          setOficioHtml(applyOficioNumberToBody(rawHtml, typedNumber));
+        } else {
+          setOficioHtml(rawHtml);
+          setOficioNumber(payload.oficio_number ?? "");
+        }
         setOficioCss(payload.css ?? "");
-        setOficioNumber(payload.oficio_number ?? "");
       })
       .catch(() => {
         if (cancelled) return;

@@ -91,8 +91,9 @@ export default function EnviarOficioOpinionModal({
       await onGenerate(requestId, {
         bodyHtml: oficioHtml,
         sent_via: sendVia,
-        adesa_number: adesaNumber || undefined,
-        oficio_number: oficioNumber || undefined,
+        adesa_number:
+          sendVia === "ADESA" ? adesaNumber.trim() || undefined : undefined,
+        oficio_number: oficioNumber.trim() || undefined,
       });
     } catch {
       /* el error ya se notifica en el padre; el modal permanece abierto */

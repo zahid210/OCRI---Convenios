@@ -226,6 +226,7 @@ export interface SeguimientoRow {
     expediente: string;
     titulo: string;
     tramite_code: string | null;
+    resolution_number?: string | null;
     institucion: string;
     pais: string;
     process_status: ProcessStatus;

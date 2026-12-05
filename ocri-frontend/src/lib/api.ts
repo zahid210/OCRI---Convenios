@@ -177,6 +177,23 @@ export async function fetchDocumentBlob(docId: number): Promise<Blob> {
  * (401, 404, documento inexistente) se propaga como error para que el llamador
  * pueda notificarlo en vez de fallar en silencio.
  */
+function parseFilenameFromDisposition(
+  header: string | null,
+  fallback: string,
+): string {
+  if (!header) return fallback;
+  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const plainMatch = header.match(/filename\s*=\s*"?([^";]+)"?/i);
+  return plainMatch?.[1]?.trim() || fallback;
+}
+
 export async function openDocumentPreview(docId: number): Promise<void> {
   if (typeof window === "undefined") return;
 
@@ -190,8 +207,58 @@ export async function openDocumentPreview(docId: number): Promise<void> {
   }
 
   try {
-    const blob = await fetchDocumentBlob(docId);
+    const response = await fetch(getDocumentUrl(docId), {
+      credentials: "same-origin",
+      redirect: "follow",
+    });
+
+    if (response.status === 401) {
+      win?.close();
+      return handleUnauthorizedRedirect();
+    }
+
+    if (!response.ok) {
+      let detail: string | null = null;
+      try {
+        const body = (await response.json()) as { message?: string | string[] };
+        detail = Array.isArray(body?.message)
+          ? body.message.join(". ")
+          : body?.message || null;
+      } catch {
+        // respuesta no JSON
+      }
+      throw new Error(
+        detail || `No se pudo obtener el archivo (HTTP ${response.status}).`,
+      );
+    }
+
+    const contentType = (
+      response.headers.get("content-type") || ""
+    ).toLowerCase();
+    const isInlinePreviewable =
+      contentType.includes("application/pdf") ||
+      contentType.startsWith("image/");
+    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
+
+    if (!isInlinePreviewable) {
+      // Archivos Word/Excel no se previsualizan en pestaña: cerramos la pestaña
+      // en blanco y descargamos con su nombre y extensión reales.
+      win?.close();
+      const filename = parseFilenameFromDisposition(
+        response.headers.get("content-disposition"),
+        `documento-${docId}`,
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return;
+    }
+
     if (win) {
       win.location.href = url;
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);

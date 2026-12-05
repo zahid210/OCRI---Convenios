@@ -167,9 +167,17 @@ describe('ReportsService', () => {
       });
     });
 
-    it('un rol de operación no recibe restricción de estado', async () => {
+    it('un rol de operación sin filtro consulta solo convenios formalizados (sin restricción viewer)', async () => {
       await service.summary({}, 'admin');
-      expect(ultimoWhere().process_status).toBeUndefined();
+      expect(ultimoWhere().process_status).toEqual({
+        in: [
+          'SUSCRITO',
+          'REGISTRADO',
+          'PUBLICADO',
+          'EN_SEGUIMIENTO',
+          'SEGUIMIENTO_CONCLUIDO',
+        ],
+      });
     });
 
     it("'En Trámite' se intersecta con lo visible: el viewer no ve nada", async () => {
