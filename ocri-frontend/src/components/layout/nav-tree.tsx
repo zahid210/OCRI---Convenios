@@ -68,7 +68,7 @@ const NAV_GROUPS: NavGroup[] = [
                 title: 'Bandeja de Propuestas',
                 href: '/propuestas',
                 icon: FileText,
-                show: (user) => user?.role !== 'asistente',
+                show: (user) => user?.role === 'admin' || user?.role === 'procesador',
             },
             {
                 kind: 'item',

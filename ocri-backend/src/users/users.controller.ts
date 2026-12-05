@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -12,6 +11,7 @@ import {
   Request,
 } from '@nestjs/common';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UserFiltersDto } from './dto/user-filters.dto';
@@ -38,7 +38,7 @@ export class UsersController {
 
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() updateDto: UpdateUserDto,
     @Request() req: RequestWithUser,
   ) {
@@ -47,7 +47,7 @@ export class UsersController {
 
   @Put(':id')
   updatePut(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() updateDto: UpdateUserDto,
     @Request() req: RequestWithUser,
   ) {
@@ -56,7 +56,7 @@ export class UsersController {
 
   @Delete(':id')
   remove(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Request() req: RequestWithUser,
   ) {
     const requestingUserId = req.user?.id ?? 0;

@@ -67,9 +67,22 @@ export function DateInput({
     }
     const iso = displayToIso(masked);
     if (iso) {
+      if ((min && iso < min) || (max && iso > max)) {
+        return;
+      }
       onChange(iso);
     }
   };
+
+  const isInvalidManual = (() => {
+    if (!editingText) return false;
+    if (editingText.length < 10) return false;
+    const iso = displayToIso(editingText);
+    if (!iso) return true;
+    if (min && iso < min) return true;
+    if (max && iso > max) return true;
+    return false;
+  })();
 
   const openPicker = () => {
     if (disabled) return;
@@ -94,7 +107,7 @@ export function DateInput({
         disabled={disabled}
         placeholder={placeholder}
         maxLength={10}
-        className={`${className} pr-9`}
+        className={`${className} pr-9 ${isInvalidManual ? 'border-red-400 focus:border-red-500' : ''}`}
       />
       <button
         type="button"

@@ -20,7 +20,7 @@ const SESSION_TTL_SECONDS = 8 * 60 * 60;
 // Body máximo aceptado en el login: solo van email + contraseña (~200B). Un
 // límite estricto evita que el proxy bufferice cuerpos gigantes en memoria
 // antes de reenviarlos al backend (DoS sobre el nodo del frontend).
-const LOGIN_MAX_BODY_BYTES = 1024 * 1024;
+const LOGIN_MAX_BODY_BYTES = 16 * 1024;
 
 /** URL interna del backend (la misma variable que usa la rewrite de next.config.ts). */
 function backendUrl(): string | null {
@@ -37,14 +37,16 @@ function buildForwardedHeaders(
     extra: Record<string, string> = {},
 ): Record<string, string> {
     const headers: Record<string, string> = { ...extra };
-    const xff = request.headers.get("x-forwarded-for");
-    const realIp = request.headers.get("x-real-ip");
-    const ua = request.headers.get("user-agent");
-    if (xff) {
-        headers["x-forwarded-for"] = xff;
-    } else if (realIp) {
-        headers["x-forwarded-for"] = realIp;
+    if (process.env.TRUST_PROXY === "true") {
+        const xff = request.headers.get("x-forwarded-for");
+        const realIp = request.headers.get("x-real-ip");
+        if (xff) {
+            headers["x-forwarded-for"] = xff;
+        } else if (realIp) {
+            headers["x-forwarded-for"] = realIp;
+        }
     }
+    const ua = request.headers.get("user-agent");
     if (ua) {
         headers["user-agent"] = ua;
     }
@@ -175,9 +177,9 @@ function roleAllowed(role: string | undefined, pathname: string): boolean {
         return pathname !== "/users" && !pathname.startsWith("/users/");
     }
 
-    // Viewer: solo lectura de bandejas y consultas (sin alta ni administración).
+    // Viewer: solo lectura de convenios formalizados (sin propuestas en trámite ni administración).
     if (role === "viewer") {
-        if (pathname === "/propuestas/create" || pathname.startsWith("/propuestas/create/")) return false;
+        if (pathname === "/propuestas" || pathname.startsWith("/propuestas/")) return false;
         if (pathname === "/dependencias" || pathname.startsWith("/dependencias/")) return false;
         return pathname !== "/users" && !pathname.startsWith("/users/");
     }
@@ -188,11 +190,14 @@ function roleAllowed(role: string | undefined, pathname: string): boolean {
 function isSecureRequest(request: NextRequest): boolean {
     if (process.env.COOKIE_SECURE === "true") return true;
     if (request.nextUrl.protocol === "https:") return true;
-    const proto = request.headers
-        .get("x-forwarded-proto")
-        ?.split(",")[0]
-        ?.trim();
-    return proto?.toLowerCase() === "https";
+    if (process.env.TRUST_PROXY === "true") {
+        const proto = request.headers
+            .get("x-forwarded-proto")
+            ?.split(",")[0]
+            ?.trim();
+        return proto?.toLowerCase() === "https";
+    }
+    return false;
 }
 
 /** Vacia las cookies de sesión en la respuesta (token inválido o caducado). */
@@ -228,22 +233,73 @@ function sameOriginOrNoOrigin(request: NextRequest): boolean {
         return false;
     }
 
-    const origin = request.headers.get("origin");
-    if (!origin) return true;
-    let parsed: URL;
-    try {
-        parsed = new URL(origin);
-    } catch {
-        return false;
-    }
-    const originHost = normalizeHostHeader(parsed.host);
     const reqHost = normalizeHostHeader(
         process.env.TRUST_PROXY === "true"
             ? (request.headers.get("x-forwarded-host")?.split(",")[0] ??
                   request.headers.get("host"))
             : request.headers.get("host"),
     );
-    return originHost !== null && originHost === reqHost;
+
+    const origin = request.headers.get("origin");
+    if (origin) {
+        try {
+            const parsed = new URL(origin);
+            return (
+                normalizeHostHeader(parsed.host) !== null &&
+                normalizeHostHeader(parsed.host) === reqHost
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    const referer = request.headers.get("referer");
+    if (referer) {
+        try {
+            const parsed = new URL(referer);
+            return (
+                normalizeHostHeader(parsed.host) !== null &&
+                normalizeHostHeader(parsed.host) === reqHost
+            );
+        } catch {
+            return false;
+        }
+    }
+
+    return fetchSite === "same-origin";
+}
+
+async function readBoundedText(
+    request: NextRequest,
+    maxBytes: number,
+): Promise<{ text: string } | { tooLarge: true }> {
+    if (!request.body) return { text: "" };
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+                total += value.byteLength;
+                if (total > maxBytes) {
+                    await reader.cancel();
+                    return { tooLarge: true };
+                }
+                chunks.push(value);
+            }
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return { text: new TextDecoder().decode(merged) };
 }
 
 /**
@@ -282,6 +338,14 @@ async function handleLogin(request: NextRequest): Promise<NextResponse> {
         );
     }
 
+    const bodyRead = await readBoundedText(request, LOGIN_MAX_BODY_BYTES);
+    if ("tooLarge" in bodyRead) {
+        return NextResponse.json(
+            { message: "Cuerpo de la petición demasiado grande." },
+            { status: 413 },
+        );
+    }
+
     let upstream: Response;
     try {
         upstream = await fetch(`${backend}/api/auth/login`, {
@@ -289,7 +353,7 @@ async function handleLogin(request: NextRequest): Promise<NextResponse> {
             headers: buildForwardedHeaders(request, {
                 "content-type": "application/json",
             }),
-            body: await request.text(),
+            body: bodyRead.text,
         });
     } catch {
         return NextResponse.json(

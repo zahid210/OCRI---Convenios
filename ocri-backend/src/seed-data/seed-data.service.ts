@@ -4,6 +4,7 @@ import { join } from 'path';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { CatalogsService } from '../catalogs/catalogs.service';
+import { utcToday } from '../common/process.constants';
 
 // -----------------------------------------------------------------------------
 // Carga inicial versionada (reemplaza al dump SQL del primer arranque).
@@ -177,8 +178,7 @@ export class SeedDataService implements OnApplicationBootstrap {
   }
 
   private async syncExpiredAgreements(): Promise<void> {
-    const startOfToday = new Date();
-    startOfToday.setUTCHours(0, 0, 0, 0);
+    const startOfToday = utcToday();
 
     const { count } = await this.prisma.agreements.updateMany({
       where: {

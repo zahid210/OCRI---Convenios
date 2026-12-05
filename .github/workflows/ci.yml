@@ -27,6 +27,42 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+  db-migrations:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: rootpass
+          MARIADB_DATABASE: ocri_ci
+          MARIADB_USER: ocri
+          MARIADB_PASSWORD: ocri_ci_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: ocri-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ocri-backend/package-lock.json
+      - run: npm ci
+      - name: Verify Prisma migrations against MariaDB 10.11
+        run: npx prisma migrate deploy
+        env:
+          DATABASE_URL: mariadb://ocri:ocri_ci_password@127.0.0.1:3306/ocri_ci
 
   frontend:
     runs-on: ubuntu-latest

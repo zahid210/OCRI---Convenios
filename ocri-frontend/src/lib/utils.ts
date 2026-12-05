@@ -71,6 +71,16 @@ export function currentLimaYear(now = new Date()): number {
   );
 }
 
+/** Fecha calendario actual en hora oficial de Perú (`YYYY-MM-DD`). */
+export function todayIsoLima(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
 /**
  * Normaliza el código oficial del convenio al patrón `código-YYYY`.
  * Conserva códigos que ya incluyen un año de 4 dígitos (`001-2026`, `001-2025`,

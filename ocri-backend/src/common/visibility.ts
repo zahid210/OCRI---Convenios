@@ -50,6 +50,53 @@ export function restrictStatusList(
   return (current.in ?? []).filter((s) => visible.includes(s));
 }
 
+/** Eventos públicos de hitos formales visibles para el rol `viewer`. */
+export const VIEWER_ALLOWED_EVENT_TYPES = [
+  'CONVENIO_SUSCRITO',
+  'CONVENIO_REGISTRADO',
+  'CONVENIO_PUBLICADO',
+  'SEGUIMIENTO_INICIADO',
+  'SEGUIMIENTO_CONCLUIDO',
+  'ADENDA_REGISTRADA',
+  'VIGENCIA_ACTUALIZADA',
+  'ENTREGABLE_REGISTRADO',
+] as const;
+
+/** Códigos de documentos formales visibles para el rol `viewer`. */
+export const VIEWER_ALLOWED_DOC_CODES = [
+  'CONVENIO_FIRMADO',
+  'PUBLICACION',
+  'ADENDA_FIRMADA',
+  'PLAN_DE_TRABAJO',
+  'INFORME_SEMESTRAL',
+  'INFORME_FINAL',
+] as const;
+
+/**
+ * Redacta metadatos internos (oficio de Rectorado, observaciones internas,
+ * nombres previos de archivo y actor) en eventos expuestos al rol `viewer`.
+ */
+export function sanitizeEventForViewer<T extends Record<string, unknown>>(
+  event: T,
+): T {
+  const sanitized: Record<string, unknown> = {
+    ...event,
+    actor_user_id: null,
+  };
+  if (
+    event.metadata &&
+    typeof event.metadata === 'object' &&
+    !Array.isArray(event.metadata)
+  ) {
+    const meta = { ...(event.metadata as Record<string, unknown>) };
+    delete meta.rectorate_oficio_number;
+    delete meta.observations;
+    delete meta.previous_name;
+    sanitized.metadata = meta;
+  }
+  return sanitized as T;
+}
+
 /**
  * Redacta PII y campos internos de gestión en un convenio expuesto al rol
  * restringido (`viewer`).

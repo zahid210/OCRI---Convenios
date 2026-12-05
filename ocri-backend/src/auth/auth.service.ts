@@ -19,6 +19,7 @@ export interface LoginContext {
 
 /** Ventana y tope de intentos fallidos de inicio de sesión por IP/correo. */
 const LOGIN_RATE_WINDOW_MS = 60_000;
+const LOGIN_GLOBAL_IP_MAX_FAILED_ATTEMPTS = 20;
 const LOGIN_MAX_FAILED_ATTEMPTS = 10;
 const LOGIN_EMAIL_MAX_FAILED_ATTEMPTS = 20;
 const MAX_RATE_ENTRIES = 5000;
@@ -26,6 +27,7 @@ const MAX_RATE_ENTRIES = 5000;
 @Injectable()
 export class AuthService {
   private readonly failedAttempts = new Map<string, number[]>();
+  private readonly ipAttempts = new Map<string, number[]>();
 
   constructor(
     private readonly usersService: UsersService,
@@ -33,31 +35,30 @@ export class AuthService {
     private readonly audit: AuditService,
   ) {}
 
-  private pruneExpired(now: number): void {
-    for (const [k, list] of this.failedAttempts.entries()) {
+  private pruneExpired(map: Map<string, number[]>, now: number): void {
+    for (const [k, list] of map.entries()) {
       const fresh = list.filter((ts) => now - ts < LOGIN_RATE_WINDOW_MS);
       if (fresh.length === 0) {
-        this.failedAttempts.delete(k);
+        map.delete(k);
       } else if (fresh.length !== list.length) {
-        this.failedAttempts.set(k, fresh);
+        map.set(k, fresh);
       }
-    }
-    while (this.failedAttempts.size >= MAX_RATE_ENTRIES) {
-      const oldestIter = this.failedAttempts.keys().next();
-      if (oldestIter.done) break;
-      this.failedAttempts.delete(oldestIter.value);
     }
   }
 
-  private checkRateLimit(key: string, maxAttempts: number): void {
+  private checkRateLimit(
+    map: Map<string, number[]>,
+    key: string,
+    maxAttempts: number,
+  ): void {
     const now = Date.now();
-    const recent = (this.failedAttempts.get(key) ?? []).filter(
+    const recent = (map.get(key) ?? []).filter(
       (ts) => now - ts < LOGIN_RATE_WINDOW_MS,
     );
     if (recent.length === 0) {
-      this.failedAttempts.delete(key);
+      map.delete(key);
     } else {
-      this.failedAttempts.set(key, recent);
+      map.set(key, recent);
     }
     if (recent.length >= maxAttempts) {
       throw new HttpException(
@@ -65,19 +66,31 @@ export class AuthService {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
+    if (map.size >= MAX_RATE_ENTRIES && !map.has(key)) {
+      this.pruneExpired(map, now);
+      if (map.size >= MAX_RATE_ENTRIES) {
+        throw new HttpException(
+          'Demasiados intentos de inicio de sesión. Intente nuevamente en un minuto.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
   }
 
-  private recordFailedAttempt(key: string): void {
+  private recordFailedAttempt(map: Map<string, number[]>, key: string): void {
     const now = Date.now();
-    if (this.failedAttempts.size >= MAX_RATE_ENTRIES) {
-      this.pruneExpired(now);
+    if (map.size >= MAX_RATE_ENTRIES) {
+      this.pruneExpired(map, now);
     }
-    const recent = (this.failedAttempts.get(key) ?? []).filter(
+    if (map.size >= MAX_RATE_ENTRIES && !map.has(key)) {
+      return;
+    }
+    const recent = (map.get(key) ?? []).filter(
       (ts) => now - ts < LOGIN_RATE_WINDOW_MS,
     );
     recent.push(now);
-    this.failedAttempts.delete(key);
-    this.failedAttempts.set(key, recent);
+    map.delete(key);
+    map.set(key, recent);
   }
 
   // Hash de relleno: se compara cuando el email no existe para que el tiempo de
@@ -117,13 +130,25 @@ export class AuthService {
 
   async login(loginDto: LoginDto, context: LoginContext = {}) {
     const email = AuthService.normalizeEmail(loginDto.email);
-    const ipKey = `ip:${context.ip ?? 'unknown'}:${email}`;
+    const clientIp = context.ip ?? 'unknown';
+    const globalIpKey = `ip:${clientIp}`;
+    const ipKey = `ip:${clientIp}:${email}`;
     const emailKey = `email:${email}`;
-    this.checkRateLimit(ipKey, LOGIN_MAX_FAILED_ATTEMPTS);
-    this.checkRateLimit(emailKey, LOGIN_EMAIL_MAX_FAILED_ATTEMPTS);
+    this.checkRateLimit(
+      this.ipAttempts,
+      globalIpKey,
+      LOGIN_GLOBAL_IP_MAX_FAILED_ATTEMPTS,
+    );
+    this.checkRateLimit(this.failedAttempts, ipKey, LOGIN_MAX_FAILED_ATTEMPTS);
+    this.checkRateLimit(
+      this.failedAttempts,
+      emailKey,
+      LOGIN_EMAIL_MAX_FAILED_ATTEMPTS,
+    );
 
     try {
       const user = await this.validateUser(email, loginDto.password);
+      this.ipAttempts.delete(globalIpKey);
       this.failedAttempts.delete(ipKey);
       this.failedAttempts.delete(emailKey);
 
@@ -156,8 +181,9 @@ export class AuthService {
         },
       };
     } catch (err) {
-      this.recordFailedAttempt(ipKey);
-      this.recordFailedAttempt(emailKey);
+      this.recordFailedAttempt(this.ipAttempts, globalIpKey);
+      this.recordFailedAttempt(this.failedAttempts, ipKey);
+      this.recordFailedAttempt(this.failedAttempts, emailKey);
       // Registra también los intentos fallidos para detectar fuerza bruta o
       // abuso del endpoint (sin revelar si el correo existe o no).
       await this.audit.record({

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Search, Loader2, FileText, Building2, X } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { PROCESS_STATUS_LABELS } from "@/components/agreements/process/shared";
+import { isProposal } from "@/components/agreements/process/AgreementHeader";
 import type { ProcessStatus } from "@/types/agreements";
 import { useUser } from "@/components/user-provider";
 
@@ -129,6 +130,8 @@ export function HeaderSearch() {
     }
   };
 
+  const proposals = agreements.filter((a) => isProposal(a.process_status));
+  const conventions = agreements.filter((a) => !isProposal(a.process_status));
   const total = agreements.length + institutions.length;
 
   return (
@@ -182,7 +185,7 @@ export function HeaderSearch() {
                   {institutions.map((inst) => (
                     <Link
                       key={inst.id}
-                      href="/institutions"
+                      href={`/institutions?search=${encodeURIComponent(inst.name)}`}
                       onClick={() => {
                         setOpen(false);
                         setQuery("");
@@ -199,12 +202,53 @@ export function HeaderSearch() {
                 </div>
               )}
 
-              {agreements.length > 0 && (
+              {proposals.length > 0 && (
+                <div className="border-t border-gray-100 py-1">
+                  <p className="px-4 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    Propuestas
+                  </p>
+                  {proposals.map((a) => (
+                    <Link
+                      key={a.id}
+                      href={`/propuestas/${a.id}`}
+                      onClick={() => {
+                        setOpen(false);
+                        setQuery("");
+                      }}
+                      className="flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                    >
+                      <FileText className="h-4 w-4 shrink-0 text-blue-500" />
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium">
+                          {a.title}
+                        </span>
+                        <span className="block truncate text-[11px] text-gray-400">
+                          {a.resolution_number || a.tramite_code
+                            ? `Código: ${a.resolution_number || a.tramite_code}`
+                            : null}
+                          {(a.resolution_number || a.tramite_code) &&
+                          a.institutions?.name
+                            ? " · "
+                            : ""}
+                          {a.institutions?.name || ""}
+                        </span>
+                      </span>
+                      {a.process_status && (
+                        <span className="ml-auto shrink-0 border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                          {PROCESS_STATUS_LABELS[a.process_status]}
+                        </span>
+                      )}
+                    </Link>
+                  ))}
+                </div>
+              )}
+
+              {conventions.length > 0 && (
                 <div className="border-t border-gray-100 py-1">
                   <p className="px-4 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">
                     Convenios
                   </p>
-                  {agreements.map((a) => (
+                  {conventions.map((a) => (
                     <Link
                       key={a.id}
                       href={`/convenios/${a.id}`}

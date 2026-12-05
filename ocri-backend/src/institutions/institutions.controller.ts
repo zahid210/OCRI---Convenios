@@ -4,7 +4,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -15,6 +14,7 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CREATOR_ROLES, FLOW_ROLES, READ_ROLES } from '../auth/role-sets';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { FilterInstitutionsDto } from './dto/filter-institutions.dto';
 import { SearchQueryDto } from './dto/search-query.dto';
@@ -75,7 +75,7 @@ export class InstitutionsController {
   @Roles(...READ_ROLES)
   @Get(':id')
   findOne(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.institutionsService.findOne(id, req.user?.role);
@@ -84,7 +84,7 @@ export class InstitutionsController {
   @Roles(...FLOW_ROLES)
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() updateDto: UpdateInstitutionDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -94,7 +94,7 @@ export class InstitutionsController {
   @Roles(...FLOW_ROLES)
   @Put(':id')
   updatePut(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() updateDto: UpdateInstitutionDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -104,7 +104,7 @@ export class InstitutionsController {
   @Roles(...FLOW_ROLES)
   @Delete(':id')
   remove(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.institutionsService.remove(id, req.user);

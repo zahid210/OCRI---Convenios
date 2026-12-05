@@ -5,7 +5,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Post,
   Req,
   UploadedFile,
@@ -20,6 +19,7 @@ import { READ_ROLES } from '../auth/role-sets';
 import { ProcessService } from './process.service';
 import { safeMulterOptions } from '../common/uploads.config';
 import type { UploadFile } from '../common/uploads.config';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 import { GenerateOpinionRequestsDto } from './dto/generate-opinion-requests.dto';
 import { SendOpinionRequestDto } from './dto/send-opinion-request.dto';
 import { RespondOpinionRequestDto } from './dto/respond-opinion-request.dto';
@@ -54,7 +54,7 @@ export class ProcessController {
   @Roles(...READ_ROLES)
   @Get(':agreementId/status')
   getProcessStatus(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.getProcessStatus(agreementId, req.user?.role);
@@ -63,7 +63,7 @@ export class ProcessController {
   @Roles(...READ_ROLES)
   @Get(':agreementId/events')
   getProcessEvents(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.getProcessEvents(agreementId, req.user?.role);
@@ -72,7 +72,7 @@ export class ProcessController {
   @Roles(...READ_ROLES)
   @Get(':agreementId/documents')
   getProcessDocuments(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.getProcessDocuments(agreementId, req.user?.role);
@@ -83,7 +83,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/opinion-requests')
   generateOpinionRequests(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body()
     body: GenerateOpinionRequestsDto,
     @Req() req: AuthenticatedRequest,
@@ -103,7 +103,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post('opinion-requests/:id/send')
   sendOpinionRequest(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body()
     body: SendOpinionRequestDto,
     @Req() req: AuthenticatedRequest,
@@ -115,7 +115,7 @@ export class ProcessController {
   @Post('opinion-requests/:id/respond')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   respondOpinionRequest(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() body: RespondOpinionRequestDto,
     @UploadedFile() file?: UploadFile,
     @Req() req?: AuthenticatedRequest,
@@ -131,7 +131,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post('opinion-requests/:id/validate')
   validateOpinionRequest(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() body: ValidateOpinionRequestDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -141,7 +141,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Delete('opinion-requests/:id')
   deleteOpinionRequest(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.deleteOpinionRequest(id, req.user?.id);
@@ -151,7 +151,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Get('opinion-requests/:id/oficio/template')
   getOficioOpinionTemplate(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.getOficioOpinionTemplate(id, req.user?.role);
@@ -161,7 +161,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post('opinion-requests/:id/oficio/generate')
   generateOficioOpinion(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body()
     body: GenerateOficioOpinionDto,
     @Req() req: AuthenticatedRequest,
@@ -189,7 +189,7 @@ export class ProcessController {
   @Post('opinion-requests/:id/oficio/upload')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   uploadOficioOpinion(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @UploadedFile() file: UploadFile,
     @Body() body: UploadOficioOpinionDto,
     @Req() req: AuthenticatedRequest,
@@ -212,7 +212,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Get(':agreementId/oficio-rectorado/template')
   getOficioRectoradoTemplate(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.getOficioRectoradoTemplate(
@@ -225,7 +225,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/oficio-rectorado/generate')
   generateOficioRectorado(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body()
     body: GenerateOficioRectoradoDto,
     @Req() req: AuthenticatedRequest,
@@ -246,7 +246,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/generate-expediente')
   generateExpediente(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.generateExpediente(agreementId, req.user?.id);
@@ -256,7 +256,7 @@ export class ProcessController {
   @Post(':agreementId/documents')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   uploadProcessDocument(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @UploadedFile() file: UploadFile,
     @Body()
     body: UploadProcessDocumentDto,
@@ -279,8 +279,8 @@ export class ProcessController {
   @Post(':agreementId/documents/:docId/replace')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   replaceProcessDocument(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
-    @Param('docId', ParseIntPipe) docId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
+    @Param('docId', ParsePositiveIntPipe) docId: number,
     @UploadedFile() file: UploadFile,
     @Body()
     body: ReplaceProcessDocumentDto,
@@ -299,7 +299,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/finalize-expediente')
   finalizeExpediente(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.finalizeExpediente(agreementId, req.user?.id);
@@ -309,7 +309,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/send-to-rectorado')
   sendToRectorado(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.sendToRectorado(agreementId, req.user?.id);
@@ -326,7 +326,7 @@ export class ProcessController {
   @Post(':agreementId/rectorate-decision')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   rectorateDecision(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body()
     body: RectorateDecisionDto,
     @UploadedFile() file?: UploadFile,
@@ -349,7 +349,7 @@ export class ProcessController {
   @Post(':agreementId/publish')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   publishConvenio(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @UploadedFile() file?: UploadFile,
     @Req() req?: AuthenticatedRequest,
   ) {
@@ -364,7 +364,7 @@ export class ProcessController {
   @Post(':agreementId/register-agreement')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   registerAgreement(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body()
     body: RegisterAgreementDto,
     @UploadedFile() file?: UploadFile,
@@ -419,7 +419,7 @@ export class ProcessController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/validity')
   setValidityStatus(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body() body: SetValidityDto,
     @Req() req: AuthenticatedRequest,
   ) {

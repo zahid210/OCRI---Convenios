@@ -5,11 +5,11 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
+import { extname } from 'path';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService } from '../app-config/app-config.service';
 import {
-  MAX_OPINION_OBSERVATIONS,
   REQUIRED_DOCS_TO_SEND_TO_RECTORADO,
   serializeBigInt,
   STATUS_STAGE,
@@ -22,6 +22,7 @@ import {
   DOC_TYPE_EXTENSIONS,
   adendaOpinionDir,
   agreementDir,
+  currentLimaYear,
   normalizeAgreementCode,
   normalizeUploadName,
   opinionDir,
@@ -34,8 +35,19 @@ import {
   normalizeOficioNumber,
 } from '../common/pdf-merger.service';
 import { StorageService } from '../common/storage/storage.service';
-import { buildOficioRectoradoReferencia, escapeHtml } from './oficio-html';
-import { isRestrictedRole, isVisibleToRestricted } from '../common/visibility';
+import {
+  buildOficioHeaderHtml,
+  buildOficioRectoradoReferencia,
+  buildOficioSignatureHtml,
+  escapeHtml,
+} from './oficio-html';
+import {
+  isRestrictedRole,
+  isVisibleToRestricted,
+  sanitizeEventForViewer,
+  VIEWER_ALLOWED_DOC_CODES,
+  VIEWER_ALLOWED_EVENT_TYPES,
+} from '../common/visibility';
 import {
   stripDocumentFilePaths,
   stripDocumentFilePath,
@@ -59,27 +71,12 @@ const SINGLETON_REPLACEABLE_DOC_TYPES = new Set([
   'NOTIFICACION_RECHAZO',
 ]);
 
-const VIEWER_HIDDEN_EVENT_TYPES = [
-  'OPINION_SOLICITADA',
-  'OPINION_ENVIADA',
-  'OPINION_VALIDADA',
-  'OPINION_OBSERVADA',
-  'OPINION_ELIMINADA',
-  'SOLICITUD_ENVIADA',
-  'SOLICITUD_ELIMINADA',
-  'OFICIO_SOLICITUD_CORREGIDO',
-  'OFICIO_RECTORADO_REEMPLAZADO',
-  'OFICIO_ENVIADO_RECTORADO',
-  'RESPUESTA_REGISTRADA',
-  'RESPUESTA_REEMPLAZADA',
-  'RESPUESTA_CORREGIDA',
-  'EXPEDIENTE_GENERADO',
-  'EXPEDIENTE_FINALIZADO',
-  'DOCUMENTO_SUBIDO',
-  'ADENDA_INICIADA',
-  'ADENDA_OPINIONES_AGREGADAS',
-  'ADENDA_CANCELADA',
-];
+const GENERATED_DOC_TYPES = new Set([
+  'EXPEDIENTE_TECNICO',
+  'OFICIO_RESPUESTA_RECTORADO',
+  'OFICIO_SOLICITUD_OPINION',
+  'OFICIO_RESPUESTA_OPINION',
+]);
 
 /**
  * Convierte una fecha de calendario `YYYY-MM-DD` elegida por el usuario en un
@@ -120,7 +117,7 @@ export class ProcessService {
       data: {
         agreement_id: agreementId,
         event_type: eventType,
-        description,
+        description: description ? description.slice(0, 500) : null,
         actor_user_id: opts.actorUserId ? BigInt(opts.actorUserId) : null,
         from_value: opts.fromValue ?? null,
         to_value: opts.toValue ?? null,
@@ -539,7 +536,10 @@ export class ProcessService {
 
     const dueDate = opinionRequests
       .filter(
-        (r) => r.due_at && r.status !== 'VALIDADA' && r.status !== 'CANCELADA',
+        (r) =>
+          r.due_at &&
+          r.status !== 'CANCELADA' &&
+          !(r.status === 'VALIDADA' && r.response_date !== null),
       )
       .reduce<Date | null>((earliest, r) => {
         const d = new Date(r.due_at!);
@@ -556,6 +556,24 @@ export class ProcessService {
             ? {
                 OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
                 opinion_request_id: null,
+                AND: [
+                  {
+                    OR: [
+                      { adenda_id: null },
+                      { adendas: { status: 'REGISTRADA' } },
+                    ],
+                  },
+                  {
+                    OR: [
+                      { document_type_id: null },
+                      {
+                        document_types: {
+                          code: { in: [...VIEWER_ALLOWED_DOC_CODES] },
+                        },
+                      },
+                    ],
+                  },
+                ],
               }
             : {}),
         },
@@ -576,7 +594,7 @@ export class ProcessService {
             ? {
                 OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
                 opinion_request_id: null,
-                event_type: { notIn: VIEWER_HIDDEN_EVENT_TYPES },
+                event_type: { in: [...VIEWER_ALLOWED_EVENT_TYPES] },
               }
             : {}),
         },
@@ -584,6 +602,10 @@ export class ProcessService {
         take: 50,
       }),
     ]);
+
+    const safeEvents = restricted
+      ? events.map((ev) => sanitizeEventForViewer(ev))
+      : events;
 
     const safeAgreement = restricted
       ? {
@@ -607,7 +629,7 @@ export class ProcessService {
         ),
       due_date: dueDate,
       documents: stripDocumentFilePaths(documents),
-      events,
+      events: safeEvents,
       config: {
         warning_days: await this.appConfig.getWarningDays(),
         default_days: await this.appConfig.getOpinionDefaultDays(),
@@ -646,13 +668,30 @@ export class ProcessService {
     const defaultDays = Math.min(Math.max(Number(rawDefaultDays) || 0, 1), 365);
     dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
 
+    const uniqueDepIds = [...new Set(dependenciaIds)];
+    if (uniqueDepIds.length === 0) {
+      throw new BadRequestException(
+        'Debe seleccionar al menos una dependencia.',
+      );
+    }
+
+    const foundDeps = await this.prisma.dependencias.findMany({
+      where: { id: { in: uniqueDepIds.map((id) => BigInt(id)) } },
+      select: { id: true },
+    });
+    if (foundDeps.length !== uniqueDepIds.length) {
+      throw new BadRequestException(
+        'Una o más dependencias seleccionadas no existen.',
+      );
+    }
+
     const created = await this.prisma
       .$transaction(
         async (tx) => {
           const existing = await tx.opinion_requests.findMany({
             where: {
               agreement_id: BigInt(agreementId),
-              dependencia_id: { in: dependenciaIds.map((id) => BigInt(id)) },
+              dependencia_id: { in: uniqueDepIds.map((id) => BigInt(id)) },
               stage: 'ETAPA_1_PROPUESTA',
               adenda_id: null,
             },
@@ -666,7 +705,7 @@ export class ProcessService {
           }
 
           const requests: Array<{ id: bigint }> = [];
-          for (const depId of dependenciaIds) {
+          for (const depId of uniqueDepIds) {
             const r = await tx.opinion_requests.create({
               data: {
                 agreement_id: BigInt(agreementId),
@@ -689,7 +728,7 @@ export class ProcessService {
               BigInt(agreementId),
               'OPINIONES_EN_CURSO',
               'SOLICITUDES_GENERADAS',
-              `OCRI generó ${dependenciaIds.length} solicitud(es) de opinión para las dependencias involucradas.`,
+              `OCRI generó ${uniqueDepIds.length} solicitud(es) de opinión para las dependencias involucradas.`,
               { actorUserId: userId },
             );
           }
@@ -729,7 +768,10 @@ export class ProcessService {
   ) {
     const request = await this.prisma.opinion_requests.findUnique({
       where: { id: BigInt(opinionRequestId) },
-      include: { agreements: true },
+      include: {
+        agreements: true,
+        adendas: { select: { status: true } },
+      },
     });
 
     if (!request) {
@@ -738,9 +780,30 @@ export class ProcessService {
       );
     }
 
+    if (
+      request.adenda_id != null &&
+      request.adendas?.status !== 'EN_OPINIONES'
+    ) {
+      throw new BadRequestException(
+        `La adenda asociada ya está ${request.adendas?.status ?? 'cerrada'} y no admite cambios.`,
+      );
+    }
+
     if (request.status !== 'GENERADA') {
       throw new BadRequestException(
         `La solicitud debe estar GENERADA para enviarse. Estado actual: ${request.status}`,
+      );
+    }
+
+    const oficioCount = await this.prisma.documents.count({
+      where: {
+        opinion_request_id: BigInt(opinionRequestId),
+        document_types: { code: 'OFICIO_SOLICITUD_OPINION' },
+      },
+    });
+    if (oficioCount === 0) {
+      throw new BadRequestException(
+        'Debe generar o cargar el oficio de solicitud antes de marcarlo como enviado.',
       );
     }
 
@@ -823,7 +886,9 @@ export class ProcessService {
       include: {
         agreements: true,
         dependencias: { select: { name: true, code: true } },
-        adendas: { select: { id: true, correlative: true, type: true } },
+        adendas: {
+          select: { id: true, correlative: true, type: true, status: true },
+        },
       },
     });
 
@@ -833,11 +898,25 @@ export class ProcessService {
       );
     }
 
-    // Corrección: la primera respuesta llega con la solicitud ENVIADA; cualquier
-    // estado posterior (OBSERVADA, RESPONDIDA, VALIDADA…) es una rectificación de
-    // la respuesta ya cargada. La edición está disponible en todo momento.
-    const isObservationCorrection = request.status === 'OBSERVADA';
-    const isCorrection = request.status !== 'ENVIADA';
+    if (
+      request.adenda_id != null &&
+      request.adendas?.status !== 'EN_OPINIONES'
+    ) {
+      throw new BadRequestException(
+        `La adenda asociada ya está ${request.adendas?.status ?? 'cerrada'} y no admite cambios.`,
+      );
+    }
+
+    // Flujo estricto de 2 pasos: primero OCRI valida el oficio de solicitud
+    // (ENVIADA -> VALIDADA con response_date = null) y recién entonces se
+    // adjunta la respuesta (o se reemplaza una respuesta ya adjuntada).
+    if (request.status !== 'VALIDADA') {
+      throw new BadRequestException(
+        `La solicitud debe estar VALIDADA antes de adjuntar o actualizar la respuesta. Estado actual: ${request.status}`,
+      );
+    }
+
+    const isCorrection = request.response_date !== null;
 
     if (!file) {
       throw new BadRequestException(
@@ -845,34 +924,14 @@ export class ProcessService {
       );
     }
 
-    // Ciclo de corrección: si la opinión fue observada, esta nueva respuesta es
-    // la enmienda de la dependencia. Se reinicia la marca de validación para que
-    // OCRI deba re-validar la corrección (evita el bypass de validar sin corregir).
-    if (isObservationCorrection) {
-      const revisits = await this.prisma.process_events.count({
-        where: {
-          opinion_request_id: BigInt(opinionRequestId),
-          event_type: 'OPINION_OBSERVADA',
-        },
-      });
-      if (revisits >= MAX_OPINION_OBSERVATIONS) {
-        throw new BadRequestException(
-          `La opinión llegó al máximo de ${MAX_OPINION_OBSERVATIONS} correcciones sin resolverse.`,
-        );
-      }
+    const ext = extname(normalizeUploadName(file.originalname)).toLowerCase();
+    if (ext !== '.pdf') {
+      throw new BadRequestException(
+        `La respuesta de opinión debe adjuntarse en formato .pdf para integrarse al expediente técnico. Archivo recibido: ${ext || '(sin extensión)'}`,
+      );
     }
 
-    // Solo se retira la OFICIO_RESPUESTA_OPINION previa (nunca el oficio de
-    // solicitud) y su objeto en OBS se purga después del commit.
-    const previousResponseDocs = isCorrection
-      ? await this.prisma.documents.findMany({
-          where: {
-            opinion_request_id: BigInt(opinionRequestId),
-            document_types: { code: 'OFICIO_RESPUESTA_OPINION' },
-          },
-          select: { id: true, file_path: true },
-        })
-      : [];
+    let previousResponseDocs: Array<{ id: bigint; file_path: string }> = [];
 
     const depCode =
       request.dependencias?.code?.trim() ||
@@ -903,12 +962,20 @@ export class ProcessService {
         // solicitud realmente en curso. No se permite reanimar una CANCELADA ni
         // responder un oficio que nunca se envió (GENERADA). El guard por estado
         // evita además que dos respuestas concurrentes avancen ambas.
+        if (isCorrection) {
+          previousResponseDocs = await tx.documents.findMany({
+            where: {
+              opinion_request_id: BigInt(opinionRequestId),
+              document_types: { code: 'OFICIO_RESPUESTA_OPINION' },
+            },
+            select: { id: true, file_path: true },
+          });
+        }
+
         const updated = await tx.opinion_requests.updateMany({
           where: {
             id: BigInt(opinionRequestId),
-            status: {
-              in: ['ENVIADA', 'RESPONDIDA', 'OBSERVADA', 'VALIDADA'],
-            },
+            status: 'VALIDADA',
           },
           data: {
             status: 'VALIDADA',
@@ -994,9 +1061,6 @@ export class ProcessService {
         maxWait: 10000,
         timeout: 30000,
         customDir: targetOpinionDir,
-        ...(previousResponseDocs.length > 0
-          ? { ignorePaths: previousResponseDocs.map((d) => d.file_path) }
-          : {}),
       },
     );
 
@@ -1031,7 +1095,10 @@ export class ProcessService {
   ) {
     const request = await this.prisma.opinion_requests.findUnique({
       where: { id: BigInt(opinionRequestId) },
-      include: { dependencias: { select: { name: true } } },
+      include: {
+        dependencias: { select: { name: true } },
+        adendas: { select: { status: true } },
+      },
     });
 
     if (!request) {
@@ -1040,16 +1107,30 @@ export class ProcessService {
       );
     }
 
-    // Puede validarse u observarse tras generar/cargar la solicitud o tras recibir respuesta.
-    const validatableStatuses: string[] = [
-      'GENERADA',
-      'ENVIADA',
-      'RESPONDIDA',
-      'OBSERVADA',
-    ];
-    if (!validatableStatuses.includes(request.status)) {
+    if (
+      request.adenda_id != null &&
+      request.adendas?.status !== 'EN_OPINIONES'
+    ) {
       throw new BadRequestException(
-        `No se puede validar u observar una solicitud en estado ${request.status}.`,
+        `La adenda asociada ya está ${request.adendas?.status ?? 'cerrada'} y no admite cambios.`,
+      );
+    }
+
+    if (request.status !== 'ENVIADA') {
+      throw new BadRequestException(
+        `Solo se puede validar u observar una solicitud en estado ENVIADA. Estado actual: ${request.status}`,
+      );
+    }
+
+    const oficioCount = await this.prisma.documents.count({
+      where: {
+        opinion_request_id: BigInt(opinionRequestId),
+        document_types: { code: 'OFICIO_SOLICITUD_OPINION' },
+      },
+    });
+    if (oficioCount === 0) {
+      throw new BadRequestException(
+        'Debe generar o cargar el oficio de solicitud antes de validar u observar.',
       );
     }
 
@@ -1134,12 +1215,24 @@ export class ProcessService {
   async deleteOpinionRequest(opinionRequestId: number, userId?: number) {
     const request = await this.prisma.opinion_requests.findUnique({
       where: { id: BigInt(opinionRequestId) },
-      include: { documents: { select: { id: true, file_path: true } } },
+      include: {
+        documents: { select: { id: true, file_path: true } },
+        adendas: { select: { status: true } },
+      },
     });
 
     if (!request) {
       throw new NotFoundException(
         `Solicitud de opinión #${opinionRequestId} no encontrada`,
+      );
+    }
+
+    if (
+      request.adenda_id != null &&
+      request.adendas?.status !== 'EN_OPINIONES'
+    ) {
+      throw new BadRequestException(
+        `La adenda asociada ya está ${request.adendas?.status ?? 'cerrada'} y no admite cambios.`,
       );
     }
 
@@ -1264,6 +1357,7 @@ export class ProcessService {
     );
 
     const fecha = new Date().toLocaleDateString('es-PE', {
+      timeZone: 'America/Lima',
       day: 'numeric',
       month: 'long',
       year: 'numeric',
@@ -1291,9 +1385,6 @@ export class ProcessService {
         se sirva emitir su opini&oacute;n sobre la conveniencia y factibilidad de la firma del
         mencionado convenio.</p>`;
 
-    const img = (uri: string, alt: string) =>
-      uri ? `<img src="${uri}" alt="${alt}"/>` : '';
-
     const [assets, css, firmaSello] = await Promise.all([
       this.pdfMerger.getOficioOpinionAssets(),
       this.pdfMerger.getOficioOpinionTemplateCss(),
@@ -1301,21 +1392,9 @@ export class ProcessService {
     ]);
 
     const html = `
-      <div contenteditable="false">
-        <div class="header-table">
-          <div class="header-logo-left">${img(assets.logoIzq, 'Logo UNCP')}</div>
-          <div class="header-text">
-            <p class="univ-name">UNIVERSIDAD NACIONAL DEL CENTRO DEL PERU</p>
-            <p class="office-name">OFICINA DE COOPERACION Y RELACIONES INTERNACIONALES</p>
-          </div>
-          <div class="header-logo-right">${img(assets.logoDer, 'Logo OCRI')}</div>
-        </div>
-        <div class="epigraph">
-          "A&ntilde;o de la Recuperaci&oacute;n y Consolidaci&oacute;n de la Econom&iacute;a Peruana"
-        </div>
-      </div>
+      ${buildOficioHeaderHtml(assets)}
       <div class="doc-date">Huancayo, ${fecha}</div>
-      <div class="doc-number" contenteditable="false">OFICIO N&deg; ${oficio}</div>
+      <div class="doc-number">OFICIO N&deg; ${oficio}</div>
       <div class="addressee">
         <p><strong>${destinatario}</strong></p>
         <p class="role">${depName}</p>
@@ -1336,15 +1415,7 @@ export class ProcessService {
         Sin otro en particular, propicio la ocasi&oacute;n para expresarle las muestras de mi consideraci&oacute;n y estima personal.
       </div>
       <div class="signature-atentamente">Atentamente,</div>
-      <div class="signature-section" contenteditable="false">
-        <div class="signature-box">
-          ${firmaSello ? `<div class="signature-img">${img(firmaSello, 'Firma y sello')}</div>` : ''}
-          <div class="signature-line">
-            <p class="signature-name">ANA MARIA HUACAYCHUCO RUIZ</p>
-            <p class="signature-title">Jefe de Cooperaci&oacute;n y Relaciones Internacionales</p>
-          </div>
-        </div>
-      </div>
+      ${buildOficioSignatureHtml(firmaSello)}
       <div class="footer">
         c.c. Archivo
       </div>
@@ -1378,10 +1449,11 @@ export class ProcessService {
     const oficioSeq =
       tramiteCode.split('-')[0] || String(agreementId).padStart(3, '0');
     const oficio = escapeHtml(
-      normalizeOficioNumber(`${oficioSeq}-${new Date().getFullYear()}`),
+      normalizeOficioNumber(`${oficioSeq}-${currentLimaYear()}`),
     );
 
     const fecha = new Date().toLocaleDateString('es-PE', {
+      timeZone: 'America/Lima',
       day: 'numeric',
       month: 'long',
       year: 'numeric',
@@ -1407,9 +1479,6 @@ export class ProcessService {
 
     const asunto = `REMISI&Oacute;N DE EXPEDIENTE T&Eacute;CNICO DEL ${title} PARA SU SUSCRIPCI&Oacute;N`;
 
-    const img = (uri: string, alt: string) =>
-      uri ? `<img src="${uri}" alt="${alt}"/>` : '';
-
     const [assets, css, firmaSello] = await Promise.all([
       this.pdfMerger.getOficioOpinionAssets(),
       this.pdfMerger.getOficioOpinionTemplateCss(),
@@ -1417,21 +1486,9 @@ export class ProcessService {
     ]);
 
     const html = `
-      <div contenteditable="false">
-        <div class="header-table">
-          <div class="header-logo-left">${img(assets.logoIzq, 'Logo UNCP')}</div>
-          <div class="header-text">
-            <p class="univ-name">UNIVERSIDAD NACIONAL DEL CENTRO DEL PERU</p>
-            <p class="office-name">OFICINA DE COOPERACION Y RELACIONES INTERNACIONALES</p>
-          </div>
-          <div class="header-logo-right">${img(assets.logoDer, 'Logo OCRI')}</div>
-        </div>
-        <div class="epigraph">
-          "A&ntilde;o de la Recuperaci&oacute;n y Consolidaci&oacute;n de la Econom&iacute;a Peruana"
-        </div>
-      </div>
+      ${buildOficioHeaderHtml(assets)}
       <div class="doc-date">Huancayo, ${fecha}</div>
-      <div class="doc-number" contenteditable="false">OFICIO N&deg; ${oficio}</div>
+      <div class="doc-number">OFICIO N&deg; ${oficio}</div>
       <div class="addressee">
         <p><strong>${destinatario}</strong></p>
         <p class="role">Rector&iacute;a</p>
@@ -1455,15 +1512,7 @@ export class ProcessService {
         Sin otro particular, propicio la ocasi&oacute;n para expresarle las muestras de mi consideraci&oacute;n y estima personal.
       </div>
       <div class="signature-atentamente">Atentamente,</div>
-      <div class="signature-section" contenteditable="false">
-        <div class="signature-box">
-          ${firmaSello ? `<div class="signature-img">${img(firmaSello, 'Firma y sello')}</div>` : ''}
-          <div class="signature-line">
-            <p class="signature-name">ANA MARIA HUACAYCHUCO RUIZ</p>
-            <p class="signature-title">Jefe de Cooperaci&oacute;n y Relaciones Internacionales</p>
-          </div>
-        </div>
-      </div>
+      ${buildOficioSignatureHtml(firmaSello)}
       <div class="footer">
         c.c. Archivo
       </div>
@@ -1493,13 +1542,24 @@ export class ProcessService {
       include: {
         agreements: true,
         dependencias: { select: { name: true, code: true } },
-        adendas: { select: { id: true, correlative: true, type: true } },
+        adendas: {
+          select: { id: true, correlative: true, type: true, status: true },
+        },
       },
     });
 
     if (!request) {
       throw new NotFoundException(
         `Solicitud de opinión #${opinionRequestId} no encontrada`,
+      );
+    }
+
+    if (
+      request.adenda_id != null &&
+      request.adendas?.status !== 'EN_OPINIONES'
+    ) {
+      throw new BadRequestException(
+        `La adenda asociada ya está ${request.adendas?.status ?? 'cerrada'} y no admite cambios.`,
       );
     }
 
@@ -1723,13 +1783,24 @@ export class ProcessService {
       include: {
         agreements: true,
         dependencias: { select: { name: true, code: true } },
-        adendas: { select: { id: true, correlative: true, type: true } },
+        adendas: {
+          select: { id: true, correlative: true, type: true, status: true },
+        },
       },
     });
 
     if (!request) {
       throw new NotFoundException(
         `Solicitud de opinión #${opinionRequestId} no encontrada`,
+      );
+    }
+
+    if (
+      request.adenda_id != null &&
+      request.adendas?.status !== 'EN_OPINIONES'
+    ) {
+      throw new BadRequestException(
+        `La adenda asociada ya está ${request.adendas?.status ?? 'cerrada'} y no admite cambios.`,
       );
     }
 
@@ -2095,13 +2166,23 @@ export class ProcessService {
 
   async uploadProcessDocument(
     agreementId: number,
-    file: UploadFile,
+    file: UploadFile | undefined,
     dto: {
       document_type_code: string;
       direction?: string;
     },
     userId?: number,
   ) {
+    if (!file) {
+      throw new BadRequestException('Debe adjuntar un archivo.');
+    }
+
+    if (GENERATED_DOC_TYPES.has(dto.document_type_code)) {
+      throw new BadRequestException(
+        `El documento "${dto.document_type_code}" es generado por el sistema y no puede subirse manualmente.`,
+      );
+    }
+
     const agreement = await this.getAgreementOrThrow(agreementId);
 
     const docType = await this.prisma.document_types.findUnique({
@@ -2114,21 +2195,23 @@ export class ProcessService {
       );
     }
 
-    // Idempotencia por tipo: en la propuesta cada tipo de documento es único.
-    // Si ya existe uno, la corrección se hace con "Reemplazar" (con trazabilidad
-    // en la bitácora) en lugar de acumular duplicados.
-    const alreadyExists = await this.prisma.documents.findFirst({
-      where: {
-        agreement_id: BigInt(agreementId),
-        document_types: { code: dto.document_type_code },
-      },
-      select: { id: true },
-    });
+    const isSingleton = SINGLETON_REPLACEABLE_DOC_TYPES.has(
+      dto.document_type_code,
+    );
 
-    if (alreadyExists) {
-      throw new ConflictException(
-        `Ya existe un documento de tipo "${docType.name}" en este trámite. Use "Reemplazar" para corregirlo.`,
-      );
+    if (isSingleton) {
+      const preExisting = await this.prisma.documents.findFirst({
+        where: {
+          agreement_id: BigInt(agreementId),
+          document_types: { code: dto.document_type_code },
+        },
+        select: { id: true },
+      });
+      if (preExisting) {
+        throw new ConflictException(
+          `Ya existe un documento de tipo "${docType.name}" en este trámite. Use "Reemplazar" para corregirlo.`,
+        );
+      }
     }
 
     const originalName = normalizeUploadName(file.originalname);
@@ -2151,6 +2234,21 @@ export class ProcessService {
     const document = await this.prisma
       .$transaction(
         async (tx) => {
+          if (isSingleton) {
+            const alreadyExists = await tx.documents.findFirst({
+              where: {
+                agreement_id: BigInt(agreementId),
+                document_types: { code: dto.document_type_code },
+              },
+              select: { id: true },
+            });
+            if (alreadyExists) {
+              throw new ConflictException(
+                `Ya existe un documento de tipo "${docType.name}" en este trámite. Use "Reemplazar" para corregirlo.`,
+              );
+            }
+          }
+
           const doc = await tx.documents.create({
             data: {
               agreements: { connect: { id: BigInt(agreementId) } },
@@ -2389,21 +2487,6 @@ export class ProcessService {
       'generar el expediente',
     );
 
-    const existDoc = await this.prisma.documents.findFirst({
-      where: {
-        agreement_id: BigInt(agreementId),
-        document_types: { code: 'EXPEDIENTE_TECNICO' },
-      },
-      select: { id: true, file_path: true },
-    });
-
-    // El merge se ejecuta ANTES de tocar el expediente anterior a propósito.
-    // `mergeOpinionResponses` escribe con `putUnique`, así que si el nombre
-    // base está ocupado guarda como `expediente-tecnico(1).pdf`: el objeto
-    // nuevo nunca colisiona con el viejo y ambos coexisten mientras dura la
-    // operación. Si el merge falla (OBS caído, PDF corrupto, timeout) el
-    // expediente previo sigue intacto y recuperable; con el orden inverso
-    // se perdía de forma irreversible.
     let filename: string;
     try {
       filename = await this.pdfMerger.mergeOpinionResponses(
@@ -2424,16 +2507,22 @@ export class ProcessService {
     });
 
     const newPath = storePath(filename);
+    let previousDocs: Array<{ id: bigint; file_path: string }> = [];
 
     const document = await this.prisma
       .$transaction(
         async (tx) => {
-          // La fila anterior se retira dentro de la misma transacción que crea
-          // la nueva: si el create falla, el convenio conserva el expediente
-          // previo. El objeto en OBS se borra después del commit y solo con
-          // carácter informativo, porque esa escritura no es transaccional.
-          if (existDoc) {
-            await tx.documents.delete({ where: { id: existDoc.id } });
+          previousDocs = await tx.documents.findMany({
+            where: {
+              agreement_id: BigInt(agreementId),
+              document_types: { code: 'EXPEDIENTE_TECNICO' },
+            },
+            select: { id: true, file_path: true },
+          });
+          if (previousDocs.length > 0) {
+            await tx.documents.deleteMany({
+              where: { id: { in: previousDocs.map((d) => d.id) } },
+            });
           }
 
           const doc = await tx.documents.create({
@@ -2465,8 +2554,6 @@ export class ProcessService {
         { maxWait: 10000, timeout: 30000 },
       )
       .catch(async (err) => {
-        // El expediente recién fusionado ya está en OBS: si la transacción falla,
-        // se purga para no dejar un objeto huérfano (el previo sigue intacto).
         try {
           await this.storage.removeRel(newPath);
         } catch {
@@ -2475,20 +2562,16 @@ export class ProcessService {
         throw err;
       });
 
-    // El objeto anterior en OBS se purga DESPUÉS del commit, y nunca antes de
-    // que exista el nuevo. Si el borrado falla solo queda un PDF huérfano en el
-    // bucket (el motivo original de esta limpieza), que es preferible a perder
-    // el expediente. `putUnique` garantiza que la ruta nueva difiere de la
-    // anterior, pero se comprueba explícitamente por si el flujo cambiara a
-    // sobrescribir en el futuro.
-    if (existDoc && existDoc.file_path !== newPath) {
-      try {
-        await this.storage.removeRel(existDoc.file_path);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          this.logger?.warn?.(
-            `No se pudo eliminar el expediente anterior: ${existDoc.file_path}`,
-          );
+    for (const prev of previousDocs) {
+      if (prev.file_path && prev.file_path !== newPath) {
+        try {
+          await this.storage.removeRel(prev.file_path);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+            this.logger?.warn?.(
+              `No se pudo eliminar el expediente anterior: ${prev.file_path}`,
+            );
+          }
         }
       }
     }
@@ -2522,68 +2605,89 @@ export class ProcessService {
         agreement_id: BigInt(agreementId),
         document_types: { code: 'EXPEDIENTE_TECNICO' },
       },
+      select: { id: true },
     });
 
+    let generatedRelPath: string | null = null;
+    let docTypeId: bigint | null = null;
     if (!hasExpediente) {
       const filename = await this.pdfMerger.mergeOpinionResponses(
         agreementId,
         agreement.tramite_code,
         agreement.created_at,
       );
+      generatedRelPath = storePath(filename);
       const docType = await this.prisma.document_types.findFirst({
         where: { code: 'EXPEDIENTE_TECNICO' },
+        select: { id: true },
       });
-
-      await this.prisma.documents
-        .create({
-          data: {
-            agreement_id: BigInt(agreementId),
-            name: 'Expediente Técnico',
-            file_path: storePath(filename),
-            original_name: 'expediente-tecnico.pdf',
-            extension: 'pdf',
-            document_type_id: docType?.id ?? null,
-            direction: 'INTERNO',
-            stage: 'ETAPA_1_PROPUESTA',
-          },
-        })
-        .catch(async (err) => {
-          // El expediente recién fusionado ya está en OBS: si la fila no se crea,
-          // se purga para no dejar un objeto huérfano.
-          try {
-            await this.storage.removeRel(storePath(filename));
-          } catch {
-            // best-effort: si el borrado falla queda un objeto huérfano.
-          }
-          throw err;
-        });
+      docTypeId = docType?.id ?? null;
     }
 
-    const uploadedCodes = await this.getUploadedDocumentCodes(agreementId);
-    this.assertRequiredDocuments(
-      uploadedCodes,
-      ['EXPEDIENTE_TECNICO'],
-      'Faltan documentos requeridos para finalizar el expediente',
-    );
+    const updated = await this.prisma
+      .$transaction(
+        async (tx) => {
+          if (generatedRelPath) {
+            const concurrentExp = await tx.documents.findFirst({
+              where: {
+                agreement_id: BigInt(agreementId),
+                document_types: { code: 'EXPEDIENTE_TECNICO' },
+              },
+              select: { id: true },
+            });
+            if (!concurrentExp) {
+              await tx.documents.create({
+                data: {
+                  agreement_id: BigInt(agreementId),
+                  name: 'Expediente Técnico',
+                  file_path: generatedRelPath,
+                  original_name: 'expediente-tecnico.pdf',
+                  extension: 'pdf',
+                  document_type_id: docTypeId,
+                  direction: 'INTERNO',
+                  stage: 'ETAPA_1_PROPUESTA',
+                  uploaded_by_id: userId != null ? BigInt(userId) : null,
+                  created_at: new Date(),
+                  updated_at: new Date(),
+                },
+              });
+              await this.logEvent(
+                BigInt(agreementId),
+                'EXPEDIENTE_GENERADO',
+                'Expediente técnico generado automáticamente al concluir la etapa.',
+                { actorUserId: userId },
+                'ETAPA_1_PROPUESTA',
+                tx,
+              );
+            }
+          }
 
-    const updated = await this.prisma.$transaction(
-      async (tx) => {
-        await this.applyTransition(
-          tx,
-          BigInt(agreementId),
-          'EXPEDIENTE_TECNICO_LISTO',
-          'EXPEDIENTE_TECNICO_ELABORADO',
-          'Expediente técnico elaborado con las opiniones de las dependencias fusionadas, la propuesta de convenio y la opinión de OCRI.',
-          { actorUserId: userId },
-        );
+          await this.applyTransition(
+            tx,
+            BigInt(agreementId),
+            'EXPEDIENTE_TECNICO_LISTO',
+            'EXPEDIENTE_TECNICO_ELABORADO',
+            'Expediente técnico elaborado con las opiniones de las dependencias fusionadas, la propuesta de convenio y la opinión de OCRI.',
+            { actorUserId: userId },
+          );
 
-        return tx.agreements.findUnique({
-          where: { id: BigInt(agreementId) },
-          select: { id: true, process_status: true, stage: true },
-        });
-      },
-      { maxWait: 10000, timeout: 30000 },
-    );
+          return tx.agreements.findUnique({
+            where: { id: BigInt(agreementId) },
+            select: { id: true, process_status: true, stage: true },
+          });
+        },
+        { maxWait: 10000, timeout: 30000 },
+      )
+      .catch(async (err) => {
+        if (generatedRelPath) {
+          try {
+            await this.storage.removeRel(generatedRelPath);
+          } catch {
+            // best-effort cleanup
+          }
+        }
+        throw err;
+      });
 
     return serializeBigInt(updated);
   }
@@ -2641,14 +2745,18 @@ export class ProcessService {
           ? {
               OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
               opinion_request_id: null,
-              event_type: { notIn: VIEWER_HIDDEN_EVENT_TYPES },
+              event_type: { in: [...VIEWER_ALLOWED_EVENT_TYPES] },
             }
           : {}),
       },
       orderBy: { occurred_at: 'asc' },
     });
 
-    return serializeBigInt(events);
+    const safeEvents = restricted
+      ? events.map((ev) => sanitizeEventForViewer(ev))
+      : events;
+
+    return serializeBigInt(safeEvents);
   }
 
   async getProcessDocuments(agreementId: number, role?: string) {
@@ -2662,6 +2770,24 @@ export class ProcessService {
           ? {
               OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
               opinion_request_id: null,
+              AND: [
+                {
+                  OR: [
+                    { adenda_id: null },
+                    { adendas: { status: 'REGISTRADA' } },
+                  ],
+                },
+                {
+                  OR: [
+                    { document_type_id: null },
+                    {
+                      document_types: {
+                        code: { in: [...VIEWER_ALLOWED_DOC_CODES] },
+                      },
+                    },
+                  ],
+                },
+              ],
             }
           : {}),
       },
@@ -2965,18 +3091,25 @@ export class ProcessService {
       );
     }
 
-    const oldProposalDir = proposalDir(agreement.id, agreement.created_at);
+    const existingDocsForPrefix = await this.prisma.documents.findMany({
+      where: { agreement_id: BigInt(agreementId) },
+      select: { id: true, file_path: true },
+    });
+    const proposalRe = new RegExp(
+      `^(propuestas/\\d{4}/propuesta-${String(agreement.id)})/`,
+    );
+    const detectedPrefix = existingDocsForPrefix
+      .map((d) => d.file_path.match(proposalRe)?.[1])
+      .find((p): p is string => Boolean(p));
+    const oldProposalDir =
+      detectedPrefix ?? proposalDir(agreement.id, agreement.created_at);
+    const prefixWithSlash = `${oldProposalDir}/`;
     const shouldRelocateProposal = oldProposalDir !== targetDir;
     const movedDocs: Array<{ id: bigint; oldPath: string; newPath: string }> =
       [];
 
     if (shouldRelocateProposal) {
-      const existingDocs = await this.prisma.documents.findMany({
-        where: { agreement_id: BigInt(agreementId) },
-        select: { id: true, file_path: true },
-      });
-      const prefixWithSlash = `${oldProposalDir}/`;
-      const docsInProposalDir = existingDocs.filter((d) =>
+      const docsInProposalDir = existingDocsForPrefix.filter((d) =>
         d.file_path.startsWith(prefixWithSlash),
       );
 
@@ -3010,6 +3143,7 @@ export class ProcessService {
     const now = new Date();
     const initialValidity =
       toUtcDateOnly(endDate) < utcToday() ? 'VENCIDO' : 'VIGENTE';
+    let priorSignedDocs: Array<{ id: bigint; file_path: string }> = [];
 
     await this.withStoredFile(
       file,
@@ -3067,10 +3201,38 @@ export class ProcessService {
           },
         );
 
+        if (shouldRelocateProposal) {
+          const unmovedCount = await tx.documents.count({
+            where: {
+              agreement_id: BigInt(agreementId),
+              id: { notIn: movedDocs.map((d) => d.id) },
+              file_path: { startsWith: prefixWithSlash },
+            },
+          });
+          if (unmovedCount > 0) {
+            throw new ConflictException(
+              'Se incorporaron documentos a la propuesta durante el registro. Reintente la operación.',
+            );
+          }
+        }
+
         for (const moved of movedDocs) {
           await tx.documents.update({
             where: { id: moved.id },
             data: { file_path: moved.newPath, updated_at: now },
+          });
+        }
+
+        priorSignedDocs = await tx.documents.findMany({
+          where: {
+            agreement_id: BigInt(agreementId),
+            document_types: { code: 'CONVENIO_FIRMADO' },
+          },
+          select: { id: true, file_path: true },
+        });
+        if (priorSignedDocs.length > 0) {
+          await tx.documents.deleteMany({
+            where: { id: { in: priorSignedDocs.map((d) => d.id) } },
           });
         }
 
@@ -3177,10 +3339,28 @@ export class ProcessService {
       throw error;
     });
 
+    // Purga cualquier CONVENIO_FIRMADO previo (subido en decisión de Rectorado).
+    for (const prev of priorSignedDocs) {
+      if (prev.file_path) {
+        try {
+          await this.storage.removeRel(prev.file_path);
+        } catch {
+          // best-effort cleanup
+        }
+      }
+    }
+
     // Tras el commit exitoso, purgar todo el prefijo `propuestas/{año}/propuesta-{id}/`
-    // (o eliminar cada objeto individualmente si el storer no implementa removePrefix).
+    // solo si no queda ningún documento apuntando a esa carpeta; de lo contrario,
+    // eliminar únicamente los objetos movidos individualmente.
     if (shouldRelocateProposal) {
-      if (typeof this.storage.removePrefix === 'function') {
+      const remainingAtOldPrefix = await this.prisma.documents.count({
+        where: { file_path: { startsWith: prefixWithSlash } },
+      });
+      if (
+        remainingAtOldPrefix === 0 &&
+        typeof this.storage.removePrefix === 'function'
+      ) {
         try {
           await this.storage.removePrefix(oldProposalDir);
         } catch (err) {

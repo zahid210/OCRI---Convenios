@@ -1,5 +1,13 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { VALID_TRANSITIONS } from '../../common/process.constants';
 
 const PROCESS_STATUSES = Object.keys(VALID_TRANSITIONS);
@@ -21,6 +29,7 @@ export class FilterSeguimientoDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   search?: string;
 
   /** Estado exacto del proceso a filtrar */

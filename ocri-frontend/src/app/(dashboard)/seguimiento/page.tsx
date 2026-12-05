@@ -331,9 +331,11 @@ export default function SeguimientoPage() {
                             ) : (
                               <div className="space-y-3">
                                 {[
-                                  ...(row.plan_trabajo
-                                    ? [row.plan_trabajo]
-                                    : []),
+                                  ...(row.planes_trabajo?.length
+                                    ? row.planes_trabajo
+                                    : row.plan_trabajo
+                                      ? [row.plan_trabajo]
+                                      : []),
                                   ...row.informes,
                                 ].map((d) => (
                                   <div

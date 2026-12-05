@@ -1,6 +1,6 @@
 import {
   IsIn,
-  IsNumber,
+  IsInt,
   IsOptional,
   IsString,
   Max,
@@ -19,13 +19,14 @@ import { Type } from 'class-transformer';
 export class UserFiltersDto {
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'page debe ser un número' })
+  @IsInt({ message: 'page debe ser un número entero' })
   @Min(1)
+  @Max(10000)
   page?: number;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'per_page debe ser un número' })
+  @IsInt({ message: 'per_page debe ser un número entero' })
   @Min(1)
   @Max(100)
   per_page?: number;

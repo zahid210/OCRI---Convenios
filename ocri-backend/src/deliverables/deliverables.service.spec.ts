@@ -215,6 +215,7 @@ describe('DeliverablesService', () => {
         findUniqueOrThrow: jest.fn(() =>
           Promise.resolve(deliverableRow({ status: 'OBSERVADO' })),
         ),
+        updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
         update: jest.fn(() => Promise.resolve({})),
       };
       prisma.agreements = {
@@ -304,6 +305,7 @@ describe('DeliverablesService', () => {
             }),
           ),
         ),
+        updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
         update: jest.fn(() => Promise.resolve({})),
         findMany: jest.fn(() =>
           Promise.resolve([
@@ -331,8 +333,14 @@ describe('DeliverablesService', () => {
       };
       prisma.$transaction = jest.fn(txRunner(tx));
 
-      await service.evaluateDeliverable(20, 'APPROVED', undefined, 1);
+      const res = await service.evaluateDeliverable(
+        20,
+        'APPROVED',
+        undefined,
+        1,
+      );
 
+      expect(res.monitoring_concluded).toBe(true);
       expect(agreementUpdates).toHaveLength(1);
       const updateArg = agreementUpdates[0] as {
         data?: { process_status?: string };

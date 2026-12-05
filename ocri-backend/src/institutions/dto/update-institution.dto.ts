@@ -16,5 +16,6 @@ export class UpdateInstitutionDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty({ message: 'El tipo no puede estar vacío' })
+  @MaxLength(100)
   type?: string;
 }

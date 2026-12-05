@@ -11,6 +11,7 @@ describe('AdendasService', () => {
   const prismaBase = {
     agreements: {
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       update: jest.fn(),
     },
     adendas: {
@@ -99,6 +100,7 @@ describe('AdendasService', () => {
       id: 1n,
       process_status: 'EN_SEGUIMIENTO',
     });
+    prisma.dependencias.findMany.mockResolvedValue([{ id: 1n }]);
     prisma.adendas.findFirst.mockResolvedValue({
       id: 10n,
       correlative: 1,
@@ -169,6 +171,14 @@ describe('AdendasService', () => {
       ],
     });
     prisma.document_types.findUnique.mockResolvedValue({ id: 99n });
+    prisma.agreements.findUniqueOrThrow.mockResolvedValue({
+      process_status: 'EN_SEGUIMIENTO',
+      validity_status: 'VIGENTE',
+      end_date: new Date('2026-02-01'),
+    });
+    prisma.opinion_requests.findMany.mockResolvedValue([
+      { status: 'VALIDADA', response_date: new Date('2026-06-01') },
+    ]);
     prisma.adendas.updateMany.mockResolvedValue({ count: 1 });
     prisma.adendas.findUniqueOrThrow.mockResolvedValue({
       id: 5n,
@@ -256,6 +266,14 @@ describe('AdendasService', () => {
       ],
     });
     prisma.document_types.findUnique.mockResolvedValue({ id: 99n });
+    prisma.agreements.findUniqueOrThrow.mockResolvedValue({
+      process_status: 'EN_SEGUIMIENTO',
+      validity_status: 'VIGENTE',
+      end_date: new Date('2026-02-01'),
+    });
+    prisma.opinion_requests.findMany.mockResolvedValue([
+      { status: 'VALIDADA', response_date: new Date('2026-06-01') },
+    ]);
     prisma.adendas.updateMany.mockResolvedValue({ count: 1 });
     prisma.adendas.findUniqueOrThrow.mockResolvedValue({
       id: 7n,
@@ -323,5 +341,29 @@ describe('AdendasService', () => {
   it('lanza NotFoundException al consultar adendas de un convenio inexistente', async () => {
     prisma.agreements.findUnique.mockResolvedValue(null);
     await expect(service.getAdendas(999)).rejects.toThrow(NotFoundException);
+  });
+
+  it('al cancelar adenda marca TODAS las opiniones (incluidas VALIDADA) como CANCELADA', async () => {
+    prisma.adendas.findUnique.mockResolvedValue({
+      id: 9n,
+      agreement_id: 1n,
+      correlative: 1,
+      status: 'EN_OPINIONES',
+    });
+    prisma.adendas.updateMany.mockResolvedValue({ count: 1 });
+    prisma.adendas.findUniqueOrThrow.mockResolvedValue({
+      id: 9n,
+      status: 'CANCELADA',
+    });
+
+    await service.cancelAdenda(9, 'Sin consenso', 1);
+
+    expect(prisma.opinion_requests.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { adenda_id: 9n, status: { not: 'CANCELADA' } },
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        data: expect.objectContaining({ status: 'CANCELADA' }),
+      }),
+    );
   });
 });

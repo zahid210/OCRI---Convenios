@@ -11,5 +11,6 @@ export class GenerateOficioRectoradoDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(80, { message: 'oficio_number no debe exceder 80 caracteres' })
   oficio_number?: string;
 }

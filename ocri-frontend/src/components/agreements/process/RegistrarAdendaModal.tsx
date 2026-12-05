@@ -104,6 +104,17 @@ export default function RegistrarAdendaModal({
       toast.error("Debe incluir al menos un responsable con nombre.");
       return;
     }
+    if (adenda.type === "ADENDA_MODIFICACION" && updateResponsables) {
+      for (let i = 0; i < validResponsables.length; i++) {
+        const email = validResponsables[i].email.trim();
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          toast.error(
+            `El correo del responsable #${i + 1} no tiene un formato válido.`,
+          );
+          return;
+        }
+      }
+    }
 
     setIsSubmitting(true);
     try {
@@ -219,31 +230,33 @@ export default function RegistrarAdendaModal({
                     key={idx}
                     className="grid grid-cols-12 gap-2 items-end"
                   >
-                    <div className="col-span-12 sm:col-span-4">
+                    <div className="col-span-12 sm:col-span-3">
                       <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                         Nombre <span className="text-red-500">*</span>
                       </label>
                       <input
                         value={resp.name}
+                        maxLength={255}
                         onChange={(e) =>
                           updateRespRow(idx, { name: e.target.value })
                         }
                         className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                       />
                     </div>
-                    <div className="col-span-5 sm:col-span-3">
+                    <div className="col-span-6 sm:col-span-2">
                       <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                         Cargo
                       </label>
                       <input
                         value={resp.role}
+                        maxLength={150}
                         onChange={(e) =>
                           updateRespRow(idx, { role: e.target.value })
                         }
                         className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
                       />
                     </div>
-                    <div className="col-span-5 sm:col-span-3">
+                    <div className="col-span-6 sm:col-span-2">
                       <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
                         Parte
                       </label>
@@ -263,7 +276,34 @@ export default function RegistrarAdendaModal({
                         <ChevronDown className="h-3.5 w-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-gray-500" />
                       </div>
                     </div>
-                    <div className="col-span-2 flex justify-end">
+                    <div className="col-span-6 sm:col-span-2">
+                      <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        value={resp.email}
+                        maxLength={255}
+                        onChange={(e) =>
+                          updateRespRow(idx, { email: e.target.value })
+                        }
+                        className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-[10px] font-semibold uppercase text-gray-500 mb-1">
+                        Teléfono
+                      </label>
+                      <input
+                        value={resp.phone}
+                        maxLength={50}
+                        onChange={(e) =>
+                          updateRespRow(idx, { phone: e.target.value })
+                        }
+                        className="w-full border border-gray-300 px-2 py-1.5 text-sm text-gray-800 focus:outline-none focus:border-gold"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 flex justify-end">
                       {responsables.length > 1 && (
                         <button
                           type="button"

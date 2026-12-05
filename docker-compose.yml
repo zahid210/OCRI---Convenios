@@ -32,6 +32,7 @@ services:
     environment:
       PORT: "4000"
       TZ: America/Lima
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       # El puerto no se expone al host: lo consume el frontend por la red interna.
       DATABASE_URL: mariadb://${DB_USER:-ocri}:${DB_PASSWORD}@db:3306/${DB_NAME:-ocri}
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en .env (mínimo 32 caracteres)}
@@ -90,6 +91,7 @@ services:
     environment:
       PORT: "3000"
       TZ: America/Lima
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       HOSTNAME: "0.0.0.0"
       # URL interna del backend: el proxy (src/proxy.ts) la usa para el login

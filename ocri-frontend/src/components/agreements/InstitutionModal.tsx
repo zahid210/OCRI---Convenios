@@ -23,22 +23,27 @@ export default function InstitutionModal({
 }: InstitutionModalProps) {
   const editing = Boolean(institution);
   const toast = useToast();
+  const initialIsCustom =
+    Boolean(institution) && !(countries || []).includes(institution!.country);
 
-  const [name, setName] = useState("");
-  const [type, setType] = useState("Universidad Nacional");
-  const [customCountry, setCustomCountry] = useState("");
-  const [isCustomCountry, setIsCustomCountry] = useState(false);
+  const [name, setName] = useState(institution?.name ?? "");
+  const [type, setType] = useState(
+    institution?.type || "Universidad Nacional",
+  );
+  const [customCountry, setCustomCountry] = useState(
+    initialIsCustom ? (institution?.country ?? "") : "",
+  );
+  const [isCustomCountry, setIsCustomCountry] = useState(initialIsCustom);
   const [loading, setLoading] = useState(false);
 
-  // Ajuste de estado derivado de props durante el render: React redibuja de
-  // inmediato y el guard prev* evita bucles. Es el patrón recomendado para
-  // sincronizar estado local con props que cambian, sin useEffect.
   const [prevCountries, setPrevCountries] = useState(countries);
   const [prevInstitution, setPrevInstitution] = useState<
     InstitutionItem | null | undefined
   >(institution);
   const [selectedCountry, setSelectedCountry] = useState(
-    countries?.[0] || "PERÚ",
+    institution && (countries || []).includes(institution.country)
+      ? institution.country
+      : countries?.[0] || "PERÚ",
   );
 
   if (countries !== prevCountries) {

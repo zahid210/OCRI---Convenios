@@ -94,6 +94,7 @@ describe('FilesController · seguridad de descarga (A-2, A-3, M-4)', () => {
       file_path: '2026/001-2026/convenio.pdf',
       stage: 'ETAPA_2_REGISTRO',
       opinion_request_id: null,
+      document_types: { code: 'CONVENIO_FIRMADO' },
       agreements: { process_status: 'PUBLICADO' },
     });
     const stream = new PassThrough();
@@ -115,6 +116,27 @@ describe('FilesController · seguridad de descarga (A-2, A-3, M-4)', () => {
 
     expect(res.headers['cache-control']).toBe('private, no-store');
     expect(res.headers['content-disposition']).toBe('inline');
+  });
+
+  it('oculta al viewer documentos internos aunque tengan stage ETAPA_2_REGISTRO', async () => {
+    findUnique.mockResolvedValueOnce({
+      file_path: '2026/001-2026/informe-ocri.pdf',
+      stage: 'ETAPA_2_REGISTRO',
+      opinion_request_id: null,
+      document_types: { code: 'INFORME_TECNICO_OCRI' },
+      agreements: { process_status: 'REGISTRADO' },
+    });
+
+    await expect(
+      controller.serveById(
+        4,
+        {
+          user: { id: 2, email: 'v@uncp.edu.pe', role: 'viewer' },
+          query: {},
+        } as never,
+        mockResponse() as never,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('maneja errores en el stream de S3 sin tumbar el proceso', async () => {

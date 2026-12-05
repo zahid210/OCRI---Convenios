@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayNotEmpty,
   IsArray,
   IsInt,
@@ -12,7 +13,9 @@ import {
 export class GenerateOpinionRequestsDto {
   @IsArray({ message: 'dependencia_ids debe ser un arreglo' })
   @ArrayNotEmpty({ message: 'dependencia_ids no debe estar vacío' })
+  @ArrayMaxSize(30, { message: 'dependencia_ids no debe exceder 30 elementos' })
   @IsInt({ each: true, message: 'cada dependencia_id debe ser un número' })
+  @Min(1, { each: true, message: 'cada dependencia_id debe ser positivo' })
   dependencia_ids: number[];
 
   @IsOptional()

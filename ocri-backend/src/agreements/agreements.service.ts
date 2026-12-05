@@ -12,12 +12,16 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditActor, AuditService } from '../audit/audit.service';
 import {
   UploadFile,
+  DOC_TYPE_EXTENSIONS,
+  normalizeAgreementCode,
   normalizeUploadName,
   proposalDir,
   storeUploadedDocument,
 } from '../common/uploads.config';
 import {
+  CONVENTION_STATUSES,
   deriveTemporalStatus,
+  REQUIRED_DOCS_TO_SEND_TO_RECTORADO,
   serializeBigInt,
   ProcessStatus,
   PROPOSAL_STATUSES,
@@ -98,24 +102,22 @@ export class AgreementsService {
       );
     }
 
-    // La propuesta nace SIN código (tramite_code = null): el código del
-    // convenio se establece recién en Etapa 2 al registrarlo formalmente.
-    // Primero se crea el registro para obtener su `id` y así guardar los
-    // archivos de Etapa 1 en `propuestas/{año}/propuesta-{id}/` en S3.
-    const resolution = dto.resolution_number?.trim().toUpperCase() || null;
-
-    if (resolution) {
-      const duplicated = await this.prisma.agreements.findFirst({
-        where: { resolution_number: resolution },
-        select: { id: true },
-      });
-      if (duplicated) {
-        throw new ConflictException(
-          `El código de resolución ${resolution} ya está registrado en el convenio #${Number(duplicated.id)}.`,
+    // Validar extensión del dictamen antes de crear el registro en BD.
+    const dictamenFile = files?.dictamen?.[0];
+    if (dictamenFile) {
+      const dictamenExt = path
+        .extname(normalizeUploadName(dictamenFile.originalname))
+        .toLowerCase();
+      if (!DOC_TYPE_EXTENSIONS.DICTAMEN.has(dictamenExt)) {
+        throw new BadRequestException(
+          `El Dictamen debe adjuntarse en formato .pdf. Archivo recibido: ${dictamenExt || '(sin extensión)'}`,
         );
       }
     }
 
+    // La propuesta nace SIN código (tramite_code = null, resolution_number = null):
+    // el código oficial del convenio se establece recién en Etapa 2 al registrarlo
+    // formalmente, evitando que una propuesta rechazada bloquee un código único.
     let agr: Prisma.agreementsGetPayload<{ include: typeof agreementIncludes }>;
     try {
       agr = await this.prisma.agreements.create({
@@ -127,9 +129,9 @@ export class AgreementsService {
           applicant_email: dto.applicant_email?.trim() || null,
           applicant_unit: dto.applicant_unit?.trim() || null,
           rectorate_oficio_number: dto.rectorate_oficio_number?.trim() || null,
-          resolution_number: resolution,
-          start_date: dto.start_date ? new Date(dto.start_date) : null,
-          end_date: dto.end_date ? new Date(dto.end_date) : null,
+          resolution_number: null,
+          start_date: startDate ? toUtcDateOnly(startDate) : null,
+          end_date: endDate ? toUtcDateOnly(endDate) : null,
           observations: dto.observations?.trim() || null,
           process_status: 'RECEPCIONADA',
           validity_status: 'PENDIENTE',
@@ -309,6 +311,9 @@ export class AgreementsService {
     if (filters.scope === 'tramite') {
       // Propuestas: iniciativas en evaluación, armado de expediente o esperando firma de Rectorado
       where.process_status = { in: PROPOSAL_STATUSES };
+    } else if (filters.scope === 'convenios') {
+      // Convenios formalizados (post-suscripción): misma población que el directorio /convenios
+      where.process_status = { in: CONVENTION_STATUSES };
     } else if (filters.scope === 'en_registro') {
       // Convenios en registro: convenios formalizados tras suscripción de Rectorado
       where.process_status = {
@@ -345,7 +350,10 @@ export class AgreementsService {
         where,
         skip,
         take: perPage,
-        orderBy: { id: 'desc' },
+        orderBy:
+          filters.scope === 'convenios'
+            ? [{ registered_at: 'desc' }, { id: 'desc' }]
+            : { id: 'desc' },
         include: {
           ...agreementIncludes,
           _count: { select: { opinion_requests: true, documents: true } },
@@ -435,14 +443,16 @@ export class AgreementsService {
     if (dto.rectorate_oficio_number !== undefined)
       data.rectorate_oficio_number =
         dto.rectorate_oficio_number?.trim() || null;
-    if (dto.resolution_number !== undefined)
-      data.resolution_number = dto.resolution_number
-        ? dto.resolution_number.trim().toUpperCase()
-        : null;
+    if (dto.resolution_number !== undefined) {
+      const normalized = dto.resolution_number
+        ? normalizeAgreementCode(dto.resolution_number)
+        : '';
+      data.resolution_number = normalized || null;
+    }
     if (dto.start_date !== undefined)
-      data.start_date = dto.start_date ? new Date(dto.start_date) : null;
+      data.start_date = dto.start_date ? toUtcDateOnly(dto.start_date) : null;
     if (dto.end_date !== undefined)
-      data.end_date = dto.end_date ? new Date(dto.end_date) : null;
+      data.end_date = dto.end_date ? toUtcDateOnly(dto.end_date) : null;
     if (dto.observations !== undefined)
       data.observations = dto.observations?.trim() || null;
     if (dto.institution_id !== undefined)
@@ -505,7 +515,10 @@ export class AgreementsService {
         if (newResolution) {
           const duplicated = await tx.agreements.findFirst({
             where: {
-              resolution_number: newResolution,
+              OR: [
+                { resolution_number: newResolution },
+                { tramite_code: newResolution },
+              ],
               NOT: { id: agreementId },
             },
             select: { id: true },
@@ -637,27 +650,62 @@ export class AgreementsService {
   async removeAgreementDocument(docId: number, actor?: AuditActor) {
     const doc = await this.prisma.documents.findUnique({
       where: { id: BigInt(docId) },
+      include: {
+        document_types: { select: { code: true } },
+        agreements: { select: { process_status: true } },
+      },
     });
 
     if (!doc) {
       throw new NotFoundException(`Documento con ID #${docId} no encontrado`);
     }
 
+    const docCode = doc.document_types?.code ?? '';
+    const status = doc.agreements?.process_status ?? '';
+    const postRectoradoStatuses = new Set([
+      'ENVIADO_A_RECTORADO',
+      'NO_SUSCRITO',
+      'SUSCRITO',
+      'REGISTRADO',
+      'PUBLICADO',
+      'EN_SEGUIMIENTO',
+      'SEGUIMIENTO_CONCLUIDO',
+    ]);
+
+    if (
+      doc.opinion_request_id != null ||
+      doc.deliverable_id != null ||
+      doc.adenda_id != null ||
+      docCode === 'DICTAMEN' ||
+      docCode === 'CONVENIO_FIRMADO' ||
+      docCode === 'ADENDA_FIRMADA' ||
+      (postRectoradoStatuses.has(status) &&
+        (REQUIRED_DOCS_TO_SEND_TO_RECTORADO as readonly string[]).includes(
+          docCode,
+        ))
+    ) {
+      throw new BadRequestException(
+        'No se puede eliminar un documento estructural o vinculado a una etapa/entregable/adenda del proceso. Use "Reemplazar" si corresponde.',
+      );
+    }
+
     const filePath = doc.file_path;
 
     try {
       // Igual que en `remove`: la fila primero, OBS después del commit.
-      await this.prisma.documents.delete({ where: { id: BigInt(docId) } });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.documents.delete({ where: { id: BigInt(docId) } });
 
-      await this.prisma.process_events.create({
-        data: {
-          agreement_id: doc.agreement_id,
-          event_type: 'DOCUMENTO_ELIMINADO',
-          description: `Se eliminó el documento "${doc.name}".`,
-          actor_user_id: actor?.id != null ? BigInt(actor.id) : null,
-          stage: doc.stage ?? undefined,
-          occurred_at: new Date(),
-        },
+        await tx.process_events.create({
+          data: {
+            agreement_id: doc.agreement_id,
+            event_type: 'DOCUMENTO_ELIMINADO',
+            description: `Se eliminó el documento "${doc.name}".`.slice(0, 500),
+            actor_user_id: actor?.id != null ? BigInt(actor.id) : null,
+            stage: doc.stage ?? undefined,
+            occurred_at: new Date(),
+          },
+        });
       });
     } catch (error) {
       if (
@@ -740,13 +788,7 @@ export class AgreementsService {
     // población base que los reportes), ordenados del más reciente al antiguo
     // por fecha de registro. El semáforo (temporal_status) se deriva en vivo
     // de la fecha de fin para que aquí y en reportes coincidan.
-    const baseStatuses = [
-      'SUSCRITO',
-      'REGISTRADO',
-      'PUBLICADO',
-      'EN_SEGUIMIENTO',
-      'SEGUIMIENTO_CONCLUIDO',
-    ];
+    const baseStatuses = CONVENTION_STATUSES;
     const restricted = isRestrictedRole(role);
     const statuses = restricted
       ? restrictStatusList({ in: baseStatuses })

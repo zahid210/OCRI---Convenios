@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsDateString,
   IsEmail,
@@ -89,6 +90,7 @@ export class RegisterAgreementDto {
     return parsed;
   })
   @IsArray({ message: 'responsables debe ser un arreglo' })
+  @ArrayMaxSize(30, { message: 'responsables no debe exceder 30 elementos' })
   @ValidateNested({ each: true })
   @Type(() => ResponsableItemDto)
   responsables?: ResponsableItemDto[];

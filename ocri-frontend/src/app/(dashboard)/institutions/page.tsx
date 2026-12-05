@@ -53,8 +53,19 @@ export default function InstitutionsIndexPage() {
     }
     void loadCountries();
 
+    const initialQuery = new URLSearchParams(window.location.search)
+      .get("search")
+      ?.trim();
+    const timer = initialQuery
+      ? window.setTimeout(() => {
+          setSearch(initialQuery);
+          setActiveSearch(initialQuery);
+        }, 0)
+      : undefined;
+
     return () => {
       isMounted = false;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -113,11 +124,16 @@ export default function InstitutionsIndexPage() {
   };
 
   const handleSaved = (saved: InstitutionItem) => {
+    const isEdit = data?.data.some((inst) => inst.id === saved.id) ?? false;
     setData((prev) => {
       if (!prev) return prev;
       const exists = prev.data.some((inst) => inst.id === saved.id);
       const newData = exists
-        ? prev.data.map((inst) => (inst.id === saved.id ? saved : inst))
+        ? prev.data.map((inst) =>
+            inst.id === saved.id
+              ? { ...inst, ...saved, _count: saved._count ?? inst._count }
+              : inst,
+          )
         : [saved, ...prev.data];
       return {
         ...prev,
@@ -125,6 +141,18 @@ export default function InstitutionsIndexPage() {
         meta: { ...prev.meta, total: prev.meta.total + (exists ? 0 : 1) },
       };
     });
+    if (saved.country) {
+      setCountries((prev) =>
+        prev.includes(saved.country)
+          ? prev
+          : [...prev, saved.country].sort((a, b) => a.localeCompare(b, "es")),
+      );
+    }
+    toast.success(
+      isEdit
+        ? "Institución actualizada correctamente."
+        : "Institución creada correctamente.",
+    );
   };
 
   const handleDelete = async (institution: InstitutionItem) => {

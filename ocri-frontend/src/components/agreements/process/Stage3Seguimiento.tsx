@@ -17,7 +17,7 @@ import {
   requestReport,
   submitDeliverable,
 } from "@/lib/api";
-import { fileName } from "@/lib/utils";
+import { fileName, formatDateLima } from "@/lib/utils";
 import {
   Adenda,
   AdendaType,
@@ -193,7 +193,7 @@ function DeliverableCard({
               ? `${badge.label} · aún no se generó el oficio de solicitud`
               : `${badge.label}${
                   deliverable.requested_at
-                    ? ` · solicitado el ${new Date(deliverable.requested_at).toLocaleDateString("es-PE")}`
+                    ? ` · solicitado el ${formatDateLima(deliverable.requested_at)}`
                     : ""
                 }`
           }
@@ -227,14 +227,12 @@ function DeliverableCard({
         </div>
         {deliverable.requested_at && !pendienteSolicitud && (
           <span className="text-xs text-gray-500 hidden sm:inline">
-            Solicitado:{" "}
-            {new Date(deliverable.requested_at).toLocaleDateString("es-PE")}
+            Solicitado: {formatDateLima(deliverable.requested_at)}
           </span>
         )}
         {deliverable.submitted_at && (
           <span className="text-xs text-gray-500 hidden sm:inline">
-            Recibido:{" "}
-            {new Date(deliverable.submitted_at).toLocaleDateString("es-PE")}
+            Recibido: {formatDateLima(deliverable.submitted_at)}
           </span>
         )}
         {expanded ? (
@@ -527,25 +525,15 @@ export default function Stage3Seguimiento({
     responseDate?: string,
   ) => {
     try {
-      await submitDeliverable(deliverableId, files, responseDate);
-      const target = deliverables.find((d) => d.id === deliverableId);
-      const others = deliverables.filter((d) => d.id !== deliverableId);
-      const typesPresent = new Set([
-        ...others.map((d) => d.type),
-        ...(target ? [target.type] : []),
-      ]);
-      const willAutoConclude =
-        others.every((d) => d.status === "REGISTRADO") &&
-        typesPresent.has("PLAN_DE_TRABAJO") &&
-        typesPresent.has("INFORME_SEMESTRAL") &&
-        typesPresent.has("INFORME_FINAL");
+      const res = await submitDeliverable(deliverableId, files, responseDate);
+      const concluded = Boolean(res?.monitoring_concluded);
 
       toast.success(
-        willAutoConclude ? "Seguimiento concluido." : "Respuesta adjuntada.",
+        concluded ? "Seguimiento concluido." : "Respuesta adjuntada.",
       );
       setAdjuntarRespuestaModal(null);
       await onRefresh();
-      if (willAutoConclude) {
+      if (concluded) {
         router.replace(NEXT_STAGE_DESTINATION(agreementId).toConvenio);
       }
     } catch (err: unknown) {
@@ -582,22 +570,12 @@ export default function Stage3Seguimiento({
     observations?: string,
   ) => {
     try {
-      await evaluateDeliverable(id, decision, observations);
-      const target = deliverables.find((d) => d.id === id);
-      const others = deliverables.filter((d) => d.id !== id);
-      const typesPresent = new Set([
-        ...others.map((d) => d.type),
-        ...(target ? [target.type] : []),
-      ]);
-      const willAutoConclude =
-        decision === "APPROVED" &&
-        others.every((d) => d.status === "REGISTRADO") &&
-        typesPresent.has("PLAN_DE_TRABAJO") &&
-        typesPresent.has("INFORME_SEMESTRAL") &&
-        typesPresent.has("INFORME_FINAL");
+      const res = await evaluateDeliverable(id, decision, observations);
+      const concluded =
+        decision === "APPROVED" && Boolean(res?.monitoring_concluded);
 
       toast.success(
-        willAutoConclude
+        concluded
           ? "Seguimiento concluido."
           : decision === "APPROVED"
             ? "Entregable aprobado."
@@ -605,7 +583,7 @@ export default function Stage3Seguimiento({
       );
       setEvaluateModal(null);
       await onRefresh();
-      if (willAutoConclude) {
+      if (concluded) {
         router.replace(NEXT_STAGE_DESTINATION(agreementId).toConvenio);
       }
     } catch (err: unknown) {

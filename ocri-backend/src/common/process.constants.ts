@@ -74,6 +74,19 @@ export const PROPOSAL_STATUSES: ProcessStatus[] = [
   'NO_SUSCRITO',
 ];
 
+/**
+ * Convenios formalizados (post-suscripción de Rectorado): población canónica
+ * del directorio `/convenios`, del resumen "Convenios Recientes" del Dashboard,
+ * de notificaciones de vigencia y de reportes de convenios.
+ */
+export const CONVENTION_STATUSES: ProcessStatus[] = [
+  'SUSCRITO',
+  'REGISTRADO',
+  'PUBLICADO',
+  'EN_SEGUIMIENTO',
+  'SEGUIMIENTO_CONCLUIDO',
+];
+
 /** Documentos exigidos para remitir el expediente a Rectorado (fin de E1). */
 export const REQUIRED_DOCS_TO_SEND_TO_RECTORADO = [
   'EXPEDIENTE_TECNICO',

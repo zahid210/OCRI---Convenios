@@ -89,6 +89,7 @@ export default function ResponderSolicitudModal({
           <FilePicker
             file={respondFile}
             onSelect={setRespondFile}
+            accept=".pdf"
             disabled={isResponding}
           />
         </div>

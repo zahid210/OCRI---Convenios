@@ -67,6 +67,7 @@ export default function UsersPage() {
   const toast = useToast();
 
   useEffect(() => {
+    if (!isAdmin(currentUser)) return;
     let isMounted = true;
 
     async function loadUsers() {
@@ -98,7 +99,7 @@ export default function UsersPage() {
     return () => {
       isMounted = false;
     };
-  }, [page, perPage, activeSearch, roleFilter]);
+  }, [currentUser, page, perPage, activeSearch, roleFilter]);
 
   const handleSearchSubmit = (e: SyntheticEvent) => {
     e.preventDefault();
@@ -129,6 +130,14 @@ export default function UsersPage() {
       if (!PASSWORD_POLICY_RE.test(form.password)) {
         toast.warning(
           "La contraseña debe tener al menos 8 caracteres e incluir letras y números.",
+        );
+        return;
+      }
+    }
+    if (form.password) {
+      if (new TextEncoder().encode(form.password).length > 72) {
+        toast.error(
+          "La contraseña no debe superar los 72 bytes UTF-8.",
         );
         return;
       }

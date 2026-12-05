@@ -327,6 +327,7 @@ model opinion_requests {
 
   @@unique([adenda_id, dependencia_id])
   @@index([agreement_id, dependencia_id, stage])
+  @@index([agreement_id, stage, status])
   @@index([response_date])
   @@index([status, due_at])
   @@index([dependencia_id])
@@ -402,6 +403,7 @@ model deliverables {
   documents    documents[]
 
   @@index([agreement_id, type])
+  @@index([agreement_id, status])
   @@index([status])
 }
 

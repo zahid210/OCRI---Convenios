@@ -39,6 +39,15 @@ describe('uploads.config', () => {
       expect(() => opinionDir('001-2025', null, '../etc')).toThrow(
         BadRequestException,
       );
+      expect(() => opinionDir('001-2025', null, '..')).toThrow(
+        BadRequestException,
+      );
+      expect(() => opinionDir('001-2025', null, '.')).toThrow(
+        BadRequestException,
+      );
+      expect(proposalDir(7, '2027-01-01T02:00:00Z')).toBe(
+        'propuestas/2026/propuesta-7',
+      );
     });
 
     it('normaliza códigos sin año al formato código-año y respeta códigos con año', () => {

@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, FileText, Loader2, X } from "lucide-react";
+import { ChevronDown, FileText, Loader2 } from "lucide-react";
 import { getOficioOpinionTemplate } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
-import OficioEditor from "./OficioEditor";
+import OficioEditorModal from "./OficioEditorModal";
 import { ModalShell } from "./shared";
 import { applyOficioNumberToBody } from "./oficio-number";
 
@@ -202,39 +202,13 @@ export default function EnviarOficioOpinionModal({
       </ModalShell>
 
       {showEditor && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 sm:p-6">
-          <div className="bg-white border border-gray-200 shadow-xl w-full max-w-5xl h-[92vh] flex flex-col overflow-hidden">
-            <div className="bg-surface border-b border-gray-200 px-6 py-4 flex items-center gap-2">
-              <FileText className="h-4 w-4 text-gold" />
-              <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-700">
-                Editar oficio
-              </h2>
-              <button
-                onClick={() => setShowEditor(false)}
-                title="Cerrar"
-                aria-label="Cerrar"
-                className="ml-auto p-1 text-gray-500 hover:text-gray-800 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 bg-gray-100 overflow-hidden">
-              <OficioEditor
-                initialHtml={oficioHtml}
-                css={oficioCss}
-                onChange={setOficioHtml}
-              />
-            </div>
-            <div className="flex justify-end gap-3 px-6 py-4 border-t border-gray-200 bg-surface">
-              <button
-                onClick={() => setShowEditor(false)}
-                className="px-4 py-2 text-sm border border-gray-300 text-gray-600 hover:bg-gray-50 transition-colors"
-              >
-                Cerrar
-              </button>
-            </div>
-          </div>
-        </div>
+        <OficioEditorModal
+          title="Editar oficio"
+          initialHtml={oficioHtml}
+          css={oficioCss}
+          onChange={setOficioHtml}
+          onClose={() => setShowEditor(false)}
+        />
       )}
     </>
   );

@@ -195,7 +195,11 @@ export function HeaderNotifications() {
         onClick={() => {
           const next = !open;
           setOpen(next);
-          if (next) void load({ silent: true, epoch: mutationEpochRef.current });
+          if (next)
+            void load({
+              silent: data !== null,
+              epoch: mutationEpochRef.current,
+            });
         }}
         className="relative cursor-pointer border border-transparent p-2.5 text-gray-600 transition-colors hover:text-primary-hover"
         aria-label={`Notificaciones (${total})`}
@@ -261,7 +265,11 @@ export function HeaderNotifications() {
                     className="group flex items-start gap-2 px-4 py-2.5 hover:bg-gray-50"
                   >
                     <Link
-                      href={`/convenios/${n.agreement_id}`}
+                      href={
+                        n.type === "pending_area"
+                          ? `/propuestas/${n.agreement_id}`
+                          : `/convenios/${n.agreement_id}`
+                      }
                       onClick={() => setOpen(false)}
                       className="flex min-w-0 flex-1 items-start gap-2.5"
                     >

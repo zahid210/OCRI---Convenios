@@ -5,7 +5,6 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
   Post,
   Req,
   UploadedFile,
@@ -23,6 +22,8 @@ import { FLOW_ROLES, READ_ROLES } from '../auth/role-sets';
 import { DeliverablesService } from './deliverables.service';
 import { safeMulterOptions } from '../common/uploads.config';
 import type { UploadFile } from '../common/uploads.config';
+import { SubmitDeliverableDto } from './dto/submit-deliverable.dto';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 import { RequestReportDto } from './dto/request-report.dto';
 import { EvaluateDeliverableDto } from './dto/evaluate-deliverable.dto';
 import { GenerateRequestDocumentDto } from './dto/generate-request-document.dto';
@@ -45,7 +46,7 @@ export class DeliverablesController {
   @Roles(...READ_ROLES)
   @Get(':agreementId/deliverables')
   getDeliverables(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.deliverablesService.getDeliverables(
@@ -59,7 +60,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/request-workplan')
   requestWorkPlan(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.deliverablesService.requestWorkPlan(agreementId, req.user?.id);
@@ -71,7 +72,7 @@ export class DeliverablesController {
   @Post(':agreementId/submit-workplan')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   submitWorkPlan(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @UploadedFile() file: UploadFile | undefined,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -92,7 +93,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/request-report')
   requestReport(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body()
     body: RequestReportDto,
     @Req() req: AuthenticatedRequest,
@@ -119,10 +120,10 @@ export class DeliverablesController {
     ),
   )
   submitDeliverable(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @UploadedFiles()
     uploaded: { files?: UploadFile[]; file?: UploadFile[] } | undefined,
-    @Body('response_date') responseDate: string | undefined,
+    @Body() body: SubmitDeliverableDto,
     @Req() req: AuthenticatedRequest,
   ) {
     const allFiles = [...(uploaded?.files ?? []), ...(uploaded?.file ?? [])];
@@ -135,7 +136,7 @@ export class DeliverablesController {
       id,
       allFiles,
       req.user?.id,
-      responseDate,
+      body.response_date,
     );
   }
 
@@ -144,7 +145,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Post('deliverables/:id/accept-request')
   acceptRequest(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.deliverablesService.acceptRequest(id, req.user?.id);
@@ -155,7 +156,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Get('deliverables/:id/request-document-template')
   getRequestDocumentTemplate(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.deliverablesService.getRequestDocumentTemplate(
@@ -169,7 +170,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Post('deliverables/:id/generate-request-document')
   generateRequestDocument(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() body: GenerateRequestDocumentDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -186,7 +187,7 @@ export class DeliverablesController {
   @Post('deliverables/:id/cargar-solicitud')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   cargarSolicitud(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @UploadedFile() file: UploadFile | undefined,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -203,7 +204,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Post('deliverables/:id/evaluate')
   evaluateDeliverable(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() body: EvaluateDeliverableDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -220,7 +221,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Delete('deliverables/:id')
   deleteDeliverable(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.deliverablesService.deleteDeliverable(id, req.user?.id);
@@ -231,7 +232,7 @@ export class DeliverablesController {
   @Roles(...FLOW_ROLES)
   @Post(':agreementId/complete-monitoring')
   completeMonitoring(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.deliverablesService.completeMonitoring(

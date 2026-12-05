@@ -56,9 +56,7 @@ export function proposalDir(
   agreementId: number | bigint,
   createdAt: Date | string | null,
 ): string {
-  const year = createdAt
-    ? new Date(createdAt).getUTCFullYear()
-    : new Date().getUTCFullYear();
+  const year = currentLimaYear(createdAt ? new Date(createdAt) : new Date());
   return `propuestas/${year}/propuesta-${String(agreementId)}`;
 }
 
@@ -124,9 +122,7 @@ export function agreementDir(
     const yearMatch = clean.match(/^\d+-(\d{4})$/);
     const year = yearMatch
       ? yearMatch[1]
-      : createdAt
-        ? new Date(createdAt).getUTCFullYear()
-        : new Date().getUTCFullYear();
+      : currentLimaYear(createdAt ? new Date(createdAt) : new Date());
     return `${year}/${clean}`;
   }
 
@@ -140,9 +136,7 @@ export function agreementDir(
   const anyYear = clean.match(/\b((?:19|20)\d{2})\b/);
   const year = anyYear
     ? anyYear[1]
-    : createdAt
-      ? new Date(createdAt).getUTCFullYear()
-      : new Date().getUTCFullYear();
+    : currentLimaYear(createdAt ? new Date(createdAt) : new Date());
   return `${year}/${safeSegment}`;
 }
 
@@ -158,7 +152,12 @@ export function opinionDir(
   agreementId?: number | bigint | null,
 ): string {
   const cleanCode = (dependenciaCode || '').trim();
-  if (!DEPENDENCIA_NAME_RE.test(cleanCode)) {
+  if (
+    !DEPENDENCIA_NAME_RE.test(cleanCode) ||
+    cleanCode === '.' ||
+    cleanCode === '..' ||
+    cleanCode.includes('..')
+  ) {
     throw new BadRequestException(
       'Código de dependencia inválido para la carpeta',
     );
@@ -192,7 +191,12 @@ export function adendaOpinionDir(
   agreementId?: number | bigint | null,
 ): string {
   const cleanCode = (dependenciaCode || '').trim();
-  if (!DEPENDENCIA_NAME_RE.test(cleanCode)) {
+  if (
+    !DEPENDENCIA_NAME_RE.test(cleanCode) ||
+    cleanCode === '.' ||
+    cleanCode === '..' ||
+    cleanCode.includes('..')
+  ) {
     throw new BadRequestException(
       'Código de dependencia inválido para la carpeta',
     );
@@ -246,6 +250,8 @@ const ALLOWED_EXTENSIONS = new Set([
  * Si un tipo no está aquí, se permite cualquier extensión de ALLOWED_EXTENSIONS.
  */
 export const DOC_TYPE_EXTENSIONS: Record<string, Set<string>> = {
+  DICTAMEN: new Set(['.pdf']),
+  OFICIO_RESPUESTA_OPINION: new Set(['.pdf']),
   PROPUESTA_CONVENIO: new Set(['.docx', '.pdf']),
   PROPUESTA_CONVENIO_FIRMA: new Set(['.docx']),
 };

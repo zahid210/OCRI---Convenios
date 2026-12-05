@@ -29,16 +29,22 @@ interface RequestWithUser extends ExpressRequest {
  * ancho de la columna; si no hay cabecera se usa la IP del socket.
  */
 function clientContext(req: RequestWithUser): LoginContext {
-  const forwarded = req.headers['x-forwarded-for'];
-  const rawForwarded = Array.isArray(forwarded)
-    ? forwarded[forwarded.length - 1]
-    : forwarded;
-  const hops =
-    rawForwarded
-      ?.split(',')
-      .map((h) => h.trim())
-      .filter(Boolean) ?? [];
-  const ipCandidate = hops[hops.length - 1] || req.ip || null;
+  let ipCandidate: string | null = null;
+  if (process.env.TRUST_PROXY === 'true') {
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawForwarded = Array.isArray(forwarded)
+      ? forwarded[forwarded.length - 1]
+      : forwarded;
+    const hops =
+      rawForwarded
+        ?.split(',')
+        .map((h) => h.trim())
+        .filter(Boolean) ?? [];
+    ipCandidate = hops[hops.length - 1] || null;
+  }
+  if (!ipCandidate) {
+    ipCandidate = req.socket?.remoteAddress || req.ip || null;
+  }
   const userAgent = req.headers['user-agent'];
   return {
     ip: ipCandidate ? ipCandidate.slice(0, 45) : null,

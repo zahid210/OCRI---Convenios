@@ -1,6 +1,7 @@
 import {
   Injectable,
   BadRequestException,
+  ConflictException,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -97,7 +98,7 @@ export class DeliverablesService {
       data: {
         agreement_id: agreementId,
         event_type: eventType,
-        description,
+        description: description ? description.slice(0, 500) : '',
         actor_user_id: userId ? BigInt(userId) : null,
         ...(metadata
           ? { metadata: JSON.parse(JSON.stringify(metadata)) as never }
@@ -653,6 +654,9 @@ export class DeliverablesService {
             'El Plan de Trabajo ya fue registrado; no es necesario volver a solicitarlo.',
           );
         }
+        if (agreement.process_status === 'EN_SEGUIMIENTO') {
+          return d;
+        }
       } else {
         d = await tx.deliverables.create({
           data: {
@@ -822,12 +826,9 @@ export class DeliverablesService {
     const deliverable =
       await this.loadActiveDeliverableWithAgreement(deliverableId);
 
-    if (
-      deliverable.status !== 'ACEPTADO' &&
-      deliverable.status !== 'OBSERVADO'
-    ) {
+    if (deliverable.status !== 'ACEPTADO') {
       throw new BadRequestException(
-        `El entregable solo puede remitirse cuando su solicitud fue aceptada (ACEPTADO) o tras una corrección (OBSERVADO). Estado actual: ${deliverable.status}`,
+        `El entregable solo puede remitirse cuando su solicitud fue validada (ACEPTADO). Estado actual: ${deliverable.status}`,
       );
     }
 
@@ -838,17 +839,6 @@ export class DeliverablesService {
       );
     }
 
-    const isCorrection = deliverable.status === 'OBSERVADO';
-
-    // Si existían versiones previas de respuesta (ENTRADA) para este entregable,
-    // se retiran en la transacción y se purgan de OBS después del commit para no
-    // dejar archivos obsoletos ni sufijos (1).
-    const previousDocs = await this.prisma.documents.findMany({
-      where: { deliverable_id: deliverable.id, direction: 'ENTRADA' },
-      select: { id: true, file_path: true },
-    });
-
-    const ignorePaths = previousDocs.map((d) => d.file_path);
     const uploadedEntries: Array<{
       relPath: string;
       originalName: string;
@@ -866,7 +856,6 @@ export class DeliverablesService {
           deliverable.agreements?.created_at ?? null,
           {
             agreementId: deliverable.agreement_id,
-            ...(ignorePaths.length > 0 ? { ignorePaths } : {}),
           },
         );
         uploadedEntries.push({ relPath, originalName });
@@ -882,8 +871,23 @@ export class DeliverablesService {
       throw err;
     }
 
+    let previousDocs: Array<{ id: bigint; file_path: string }> = [];
     const updated = await this.prisma
       .$transaction(async (tx) => {
+        const guard = await tx.deliverables.updateMany({
+          where: { id: deliverable.id, status: 'ACEPTADO' },
+          data: { updated_at: new Date() },
+        });
+        if (guard.count === 0) {
+          throw new ConflictException(
+            'El entregable ya fue modificado de forma concurrente.',
+          );
+        }
+
+        previousDocs = await tx.documents.findMany({
+          where: { deliverable_id: deliverable.id, direction: 'ENTRADA' },
+          select: { id: true, file_path: true },
+        });
         if (previousDocs.length > 0) {
           await tx.documents.deleteMany({
             where: { id: { in: previousDocs.map((d) => d.id) } },
@@ -895,7 +899,7 @@ export class DeliverablesService {
           ? await tx.document_types.findUnique({ where: { code: docTypeCode } })
           : null;
 
-        const nextVersion = deliverable.version + 1;
+        const nextVersion = deliverable.version;
         const now = new Date();
         let submittedAt = now;
         if (responseDate?.trim()) {
@@ -942,7 +946,6 @@ export class DeliverablesService {
           where: { id: deliverable.id },
           data: {
             status: 'REGISTRADO',
-            version: isCorrection ? { increment: 1 } : undefined,
             submitted_at: submittedAt,
             registered_at: now,
             updated_at: now,
@@ -953,13 +956,13 @@ export class DeliverablesService {
           tx,
           deliverable.agreement_id,
           'ENTREGABLE_REGISTRADO',
-          `OCRI recibió y registró: ${deliverable.title} (${uploadedEntries.length} archivo(s), versión ${isCorrection ? nextVersion : 1}).`,
+          `OCRI recibió y registró: ${deliverable.title} (${uploadedEntries.length} archivo(s), versión ${nextVersion}).`,
           userId,
           {
             deliverable_type: deliverable.type,
             files_count: uploadedEntries.length,
             original_names: uploadedEntries.map((e) => e.originalName),
-            version: isCorrection ? nextVersion : 1,
+            version: nextVersion,
           },
         );
 
@@ -988,9 +991,13 @@ export class DeliverablesService {
           }
         }
 
-        await this.concludeIfComplete(tx, deliverable.agreement_id, userId);
+        const monitoringConcluded = await this.concludeIfComplete(
+          tx,
+          deliverable.agreement_id,
+          userId,
+        );
 
-        return d;
+        return { ...d, monitoring_concluded: monitoringConcluded };
       })
       .catch(async (err) => {
         // Los archivos ya estaban en OBS: si la transacción falla, se purgan.
@@ -1086,9 +1093,17 @@ export class DeliverablesService {
 
     const now = new Date();
     const updated = await this.prisma.$transaction(async (tx) => {
-      const u = await tx.deliverables.update({
-        where: { id: deliverable.id },
+      const guard = await tx.deliverables.updateMany({
+        where: { id: deliverable.id, status: 'SOLICITADO' },
         data: { status: 'ACEPTADO', updated_at: now },
+      });
+      if (guard.count === 0) {
+        throw new ConflictException(
+          'La solicitud del entregable ya fue actualizada de forma concurrente.',
+        );
+      }
+      const u = await tx.deliverables.findUniqueOrThrow({
+        where: { id: deliverable.id },
       });
       await this.logEvent(
         tx,
@@ -1163,15 +1178,21 @@ export class DeliverablesService {
     let observedSalidaPaths: string[] = [];
 
     const result = await this.prisma.$transaction(async (tx) => {
+      let monitoringConcluded = false;
       if (decision === 'APPROVED') {
-        await tx.deliverables.update({
-          where: { id: deliverable.id },
+        const guard = await tx.deliverables.updateMany({
+          where: { id: deliverable.id, status: deliverable.status },
           data: {
             status: 'REGISTRADO',
             registered_at: now,
             updated_at: now,
           },
         });
+        if (guard.count === 0) {
+          throw new ConflictException(
+            'El entregable ya fue modificado de forma concurrente.',
+          );
+        }
 
         await this.logEvent(
           tx,
@@ -1211,7 +1232,11 @@ export class DeliverablesService {
           }
         }
 
-        await this.concludeIfComplete(tx, deliverable.agreement_id, userId);
+        monitoringConcluded = await this.concludeIfComplete(
+          tx,
+          deliverable.agreement_id,
+          userId,
+        );
       } else {
         // B7-2 · Tope de correcciones: evita un ciclo "observado → re-remitir →
         // observado" sin avance. Se cuenta dentro de la transacción para que
@@ -1225,10 +1250,15 @@ export class DeliverablesService {
           );
         }
 
-        await tx.deliverables.update({
-          where: { id: deliverable.id },
+        const guard = await tx.deliverables.updateMany({
+          where: { id: deliverable.id, status: deliverable.status },
           data: { status: 'OBSERVADO', updated_at: now },
         });
+        if (guard.count === 0) {
+          throw new ConflictException(
+            'El entregable ya fue modificado de forma concurrente.',
+          );
+        }
 
         // Al observar la solicitud (SOLICITADO / ACEPTADO), se retira el oficio
         // de solicitud observado para que no siga apareciendo hasta que se
@@ -1267,10 +1297,11 @@ export class DeliverablesService {
         );
       }
 
-      return tx.deliverables.findUniqueOrThrow({
+      const fresh = await tx.deliverables.findUniqueOrThrow({
         where: { id: deliverable.id },
         include: { observations: { orderBy: { created_at: 'desc' } } },
       });
+      return { ...fresh, monitoring_concluded: monitoringConcluded };
     });
 
     for (const relPath of observedSalidaPaths) {
@@ -1442,10 +1473,17 @@ export class DeliverablesService {
       orderBy: [{ type: 'asc' }, { requested_at: 'asc' }],
     });
 
+    const restricted = isRestrictedRole(role);
     // No se expone la ruta interna del storage; la descarga va por docId.
+    // Al rol `viewer` se le ocultan observaciones internas de revisión y oficios SALIDA.
     const sanitized = deliverables.map((deliverable) => ({
       ...deliverable,
-      documents: stripDocumentFilePaths(deliverable.documents),
+      observations: restricted ? [] : deliverable.observations,
+      documents: stripDocumentFilePaths(
+        restricted
+          ? deliverable.documents.filter((doc) => doc.direction === 'ENTRADA')
+          : deliverable.documents,
+      ),
     }));
 
     return serializeBigInt(sanitized);

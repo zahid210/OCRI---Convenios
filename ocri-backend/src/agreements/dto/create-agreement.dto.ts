@@ -16,14 +16,14 @@ const trim = ({ value }: { value: unknown }) =>
 export class CreateAgreementDto {
   @IsNotEmpty({ message: 'El asunto de la propuesta es obligatorio' })
   @IsString()
-  @MaxLength(255, { message: 'title no debe exceder 255 caracteres' })
+  @MaxLength(510, { message: 'title no debe exceder 510 caracteres' })
   @Transform(trim)
   title: string;
 
   /** Objeto / denominación completa de la propuesta */
   @IsOptional()
   @IsString()
-  @MaxLength(255, { message: 'name no debe exceder 255 caracteres' })
+  @MaxLength(500, { message: 'name no debe exceder 500 caracteres' })
   @Transform(trim)
   name?: string;
 

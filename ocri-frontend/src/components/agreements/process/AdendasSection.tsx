@@ -13,7 +13,7 @@ import {
   uploadOficioOpinion,
   validateOpinionRequest,
 } from "@/lib/api";
-import { fileName } from "@/lib/utils";
+import { fileName, formatDateLima } from "@/lib/utils";
 import type {
   Adenda,
   AgreementDocument,
@@ -354,7 +354,7 @@ export default function AdendasSection({
                         {adenda.resolution_number &&
                           ` · ${adenda.resolution_number}`}
                         {adenda.registered_at &&
-                          ` · ${new Date(adenda.registered_at).toLocaleDateString("es-PE")}`}
+                          ` · ${formatDateLima(adenda.registered_at)}`}
                       </div>
                       {signedDoc && (
                         <div className="flex items-center gap-3">
@@ -542,7 +542,8 @@ export default function AdendasSection({
                                     </>
                                   )}
 
-                                  {req.status === "VALIDADA" && !respDoc && (
+                                  {req.status === "VALIDADA" &&
+                                    !req.response_date && (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -583,9 +584,7 @@ export default function AdendasSection({
                                     </span>{" "}
                                     <span className="text-gray-800">
                                       {req.sent_at
-                                        ? new Date(
-                                            req.sent_at,
-                                          ).toLocaleDateString("es-PE")
+                                        ? formatDateLima(req.sent_at)
                                         : "—"}
                                     </span>
                                   </div>

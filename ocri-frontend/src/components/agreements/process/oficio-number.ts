@@ -9,6 +9,8 @@
  * desvían, la vista previa miente y el PDF sale con otro número.
  */
 
+import { currentLimaYear } from "@/lib/utils";
+
 /** Idéntica a normalizeOficioNumber del backend. */
 export function normalizeOficioNumber(raw: string): string {
   const noPrefix = raw
@@ -21,7 +23,7 @@ export function normalizeOficioNumber(raw: string): string {
     .replace(/-OCRI$/i, "")
     .replace(/-UNCP$/i, "")
     .replace(/[^\w.-]/g, "_");
-  const year = new Date().getFullYear();
+  const year = currentLimaYear();
   let number = noSuffix || "000";
   if (!/-\d{4}$/.test(number)) number = `${number}-${year}`;
   if (!/OCRI-UNCP$/i.test(number)) number = `${number}-OCRI-UNCP`;

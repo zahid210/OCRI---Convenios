@@ -1,7 +1,7 @@
 'use client';
 // noinspection DuplicatedCode
 
-import { useCallback, useEffect, useState, use } from 'react';
+import { useCallback, useEffect, useRef, useState, use } from 'react';
 import { useRouter } from 'next/navigation';
 import { getProcessStatus } from '@/lib/api';
 import { AlertTriangle, ArrowLeft, Loader2 } from 'lucide-react';
@@ -27,23 +27,34 @@ export default function RegistroDetailPage({
     const [error, setError] = useState<string | null>(null);
     const [status, setStatus] = useState<ProcessDetail | null>(null);
     const [isLoading, setIsLoading] = useState(true);
+    const requestSeqRef = useRef(0);
 
     const loadData = useCallback(async () => {
+        const seq = ++requestSeqRef.current;
         try {
+            setError(null);
             const data = (await getProcessStatus(agreementId)) as ProcessStatusResponse;
+            if (seq !== requestSeqRef.current) return;
             setStatus(data as unknown as ProcessDetail);
         } catch (err: unknown) {
+            if (seq !== requestSeqRef.current) return;
             const message =
                 err instanceof Error ? err.message : 'Error al cargar el registro';
             setError(message);
         } finally {
-            setIsLoading(false);
+            if (seq === requestSeqRef.current) {
+                setIsLoading(false);
+            }
         }
     }, [agreementId]);
 
     useEffect(() => {
         if (!hasValidId) return;
-        const t = setTimeout(() => void loadData(), 0);
+        const t = setTimeout(() => {
+            setError(null);
+            setIsLoading(true);
+            void loadData();
+        }, 0);
         return () => clearTimeout(t);
     }, [loadData, hasValidId]);
 

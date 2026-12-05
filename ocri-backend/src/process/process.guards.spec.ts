@@ -26,7 +26,11 @@ describe('ProcessService · guardas de expediente', () => {
     agreementStatus = 'OPINIONES_COMPLETAS';
 
     const tx = {
-      documents: { create: jest.fn(() => Promise.resolve({ id: 1n })) },
+      documents: {
+        create: jest.fn(() => Promise.resolve({ id: 1n })),
+        findMany: jest.fn(() => Promise.resolve([])),
+        deleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
+      },
       process_events: { create: jest.fn(() => Promise.resolve({})) },
       agreements: {
         findUnique: jest.fn(() =>

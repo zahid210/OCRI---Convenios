@@ -48,6 +48,7 @@ export default function ConvenioDetailPage({
     const [adendas, setAdendas] = useState<Adenda[]>([]);
     const [isLoadingDeliverables, setIsLoadingDeliverables] = useState(false);
     const hasLoadedDeliverablesRef = useRef(false);
+    const requestSeqRef = useRef(0);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -55,9 +56,11 @@ export default function ConvenioDetailPage({
     const backLabel = 'Directorio de Convenios';
 
     const loadData = useCallback(async () => {
+        const seq = ++requestSeqRef.current;
         try {
             setError(null);
             const data = (await getProcessStatus(agreementId)) as ProcessStatusResponse;
+            if (seq !== requestSeqRef.current) return;
             setStatus(data as unknown as ProcessDetail);
 
             const needsDeliverables = ETAPA3_STATUSES.includes(
@@ -71,6 +74,7 @@ export default function ConvenioDetailPage({
                     getDeliverables(agreementId),
                     getAdendas(agreementId),
                 ]);
+                if (seq !== requestSeqRef.current) return;
                 setDeliverables(list as Deliverable[]);
                 setAdendas(adendaList as Adenda[]);
                 hasLoadedDeliverablesRef.current = true;
@@ -80,12 +84,15 @@ export default function ConvenioDetailPage({
                 hasLoadedDeliverablesRef.current = false;
             }
         } catch (err: unknown) {
+            if (seq !== requestSeqRef.current) return;
             const message =
                 err instanceof Error ? err.message : 'Error al cargar datos del convenio';
             setError(message);
         } finally {
-            setIsLoading(false);
-            setIsLoadingDeliverables(false);
+            if (seq === requestSeqRef.current) {
+                setIsLoading(false);
+                setIsLoadingDeliverables(false);
+            }
         }
     }, [agreementId]);
 

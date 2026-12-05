@@ -233,7 +233,10 @@ describe('ProcessService · uploadProcessDocument (idempotencia por tipo)', () =
       documents: {
         findFirst: jest.fn(() => Promise.resolve({ id: 7n })),
       },
-    };
+      $transaction: jest.fn((fn: (t: unknown) => Promise<unknown>) =>
+        fn(prisma),
+      ),
+    } as typeof prisma;
 
     const module = await Test.createTestingModule({
       providers: [
@@ -274,20 +277,26 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
     };
     process_events: { count: jest.Mock };
     document_types: { findUnique: jest.Mock };
-    agreements: { findUnique: jest.Mock };
+    agreements: { findUnique: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
   let putUnique: jest.Mock;
   let removeRel: jest.Mock;
   let logEvent: jest.SpyInstance;
 
-  const baseRequest = (status: string, processStatus = 'RECEPCIONADA') => ({
+  const baseRequest = (
+    status: string,
+    processStatus = 'RECEPCIONADA',
+    responseDate: Date | null = new Date('2026-02-01'),
+  ) => ({
     id: 3n,
     agreement_id: 1n,
     status,
-    response_date: new Date('2026-02-01'),
+    response_date: responseDate,
     validated_at: null,
     observations: null,
+    adenda_id: null,
+    adendas: null,
     agreements: {
       id: 1n,
       process_status: processStatus,
@@ -297,8 +306,14 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
     dependencias: { name: 'ASEL' },
   });
 
-  function buildService(status: string, respuestasPrevias = 1) {
-    prisma.opinion_requests.findUnique.mockResolvedValue(baseRequest(status));
+  function buildService(
+    status: string,
+    respuestasPrevias = 1,
+    responseDate: Date | null = new Date('2026-02-01'),
+  ) {
+    prisma.opinion_requests.findUnique.mockResolvedValue(
+      baseRequest(status, 'RECEPCIONADA', responseDate),
+    );
     prisma.documents.findMany.mockResolvedValue(
       Array.from({ length: respuestasPrevias }, (_, i) => ({
         id: BigInt(10 + i),
@@ -307,11 +322,11 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
     );
     prisma.process_events.count.mockResolvedValue(0);
     prisma.opinion_requests.findUniqueOrThrow.mockResolvedValue(
-      baseRequest('RESPONDIDA'),
+      baseRequest('VALIDADA'),
     );
     prisma.opinion_requests.updateMany.mockResolvedValue({ count: 1 });
     prisma.opinion_requests.findMany.mockResolvedValue([
-      { status: 'RESPONDIDA' },
+      { status: 'VALIDADA', response_date: new Date('2026-02-01') },
     ]);
     prisma.agreements.findUnique.mockResolvedValue({
       process_status: 'OPINIONES_EN_CURSO',
@@ -342,13 +357,16 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
           Promise.resolve({ id: 6n, code: 'OFICIO_RESPUESTA_OPINION' }),
         ),
       },
-      agreements: { findUnique: jest.fn() },
+      agreements: {
+        findUnique: jest.fn(),
+        update: jest.fn(() => Promise.resolve({})),
+      },
       $transaction: jest.fn(
         (fn: (t: any) => Promise<unknown>): Promise<unknown> => fn(prisma),
       ),
     };
 
-    buildService('ENVIADA', 0);
+    buildService('VALIDADA', 0, null);
 
     const mod = await Test.createTestingModule({
       providers: [
@@ -371,7 +389,7 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
 
   afterEach(() => logEvent.mockRestore());
 
-  it('registra la primera respuesta sin tocar documentos previos', async () => {
+  it('registra la primera respuesta cuando está VALIDADA sin respuesta previa', async () => {
     await service.respondOpinionRequest(3, {}, file, 1);
 
     expect(prisma.documents.deleteMany).not.toHaveBeenCalled();
@@ -379,25 +397,30 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
     expect(calls[0][1]).toBe('RESPUESTA_REGISTRADA');
   });
 
-  it('aplica la enmienda desde OBSERVADA y registra RESPUESTA_CORREGIDA', async () => {
-    buildService('OBSERVADA', 1);
-
-    await service.respondOpinionRequest(
-      3,
-      { observations: 'corregida' },
-      file,
-      1,
+  it('rechaza adjuntar respuesta si no está VALIDADA o si el archivo no es .pdf', async () => {
+    buildService('ENVIADA', 0, null);
+    await expect(service.respondOpinionRequest(3, {}, file, 1)).rejects.toThrow(
+      'VALIDADA',
     );
 
-    expect(prisma.documents.deleteMany).toHaveBeenCalledWith({
-      where: { id: { in: [10n] } },
-    });
-    const calls = logEvent.mock.calls as unknown as Array<[bigint, string]>;
-    expect(calls[0][1]).toBe('RESPUESTA_CORREGIDA');
+    buildService('OBSERVADA', 0, null);
+    await expect(service.respondOpinionRequest(3, {}, file, 1)).rejects.toThrow(
+      'VALIDADA',
+    );
+
+    buildService('VALIDADA', 0, null);
+    await expect(
+      service.respondOpinionRequest(
+        3,
+        {},
+        { originalname: 'respuesta.docx', buffer: Buffer.from('PK') },
+        1,
+      ),
+    ).rejects.toThrow('.pdf');
   });
 
-  it('reemplaza una respuesta RESPONDIDA sin borrar el oficio de solicitud', async () => {
-    buildService('RESPONDIDA', 1);
+  it('reemplaza una respuesta VALIDADA sin borrar el oficio de solicitud', async () => {
+    buildService('VALIDADA', 1, new Date('2026-02-01'));
 
     await service.respondOpinionRequest(3, {}, file, 1);
 
@@ -419,13 +442,13 @@ describe('ProcessService · respondOpinionRequest (corrección RESPONDIDA)', () 
     expect(removeRel).toHaveBeenCalledWith('2026/999-2026/respuesta(0).pdf');
 
     const calls = logEvent.mock.calls as unknown as Array<[bigint, string]>;
-    expect(calls[0][1]).toBe('RESPUESTA_REEMPLAZADA');
+    expect(calls[0][1]).toBe('RESPUESTA_CORREGIDA');
   });
 
   it('permite corregir la respuesta aunque el trámite ya fue remitido a Rectorado', async () => {
-    buildService('RESPONDIDA', 1);
+    buildService('VALIDADA', 1, new Date('2026-02-01'));
     prisma.opinion_requests.findUnique.mockResolvedValue(
-      baseRequest('RESPONDIDA', 'ENVIADO_A_RECTORADO'),
+      baseRequest('VALIDADA', 'ENVIADO_A_RECTORADO', new Date('2026-02-01')),
     );
 
     await service.respondOpinionRequest(3, {}, file, 1);

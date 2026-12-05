@@ -4,7 +4,10 @@ import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { FileUp, Loader2, Upload, UploadCloud } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { DateInput } from "@/components/ui/date-input";
+import { todayIsoLima } from "@/lib/utils";
 import { ModalShell } from "./shared";
+
+const MAX_RESPONSE_FILES = 20;
 
 interface AdjuntarRespuestaModalProps {
   deliverableId: number;
@@ -31,13 +34,7 @@ export default function AdjuntarRespuestaModal({
   const toast = useToast();
 
   const [files, setFiles] = useState<File[]>([]);
-  const [responseDate, setResponseDate] = useState(() => {
-    const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, "0");
-    const dd = String(now.getDate()).padStart(2, "0");
-    return `${yyyy}-${mm}-${dd}`;
-  });
+  const [responseDate, setResponseDate] = useState(() => todayIsoLima());
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const dragDepth = useRef(0);
@@ -59,7 +56,16 @@ export default function AdjuntarRespuestaModal({
       );
     }
     if (valid.length > 0) {
-      setFiles((prev) => [...prev, ...valid]);
+      setFiles((prev) => {
+        const merged = [...prev, ...valid];
+        if (merged.length > MAX_RESPONSE_FILES) {
+          toast.error(
+            `Solo se pueden adjuntar hasta ${MAX_RESPONSE_FILES} archivos por entrega.`,
+          );
+          return merged.slice(0, MAX_RESPONSE_FILES);
+        }
+        return merged;
+      });
     }
   };
 

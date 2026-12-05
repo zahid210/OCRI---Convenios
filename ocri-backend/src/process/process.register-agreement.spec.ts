@@ -61,6 +61,9 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       documents: {
         update: docUpdate,
         create: jest.fn(() => Promise.resolve({ id: 200n })),
+        count: jest.fn(() => Promise.resolve(0)),
+        findMany: jest.fn(() => Promise.resolve([])),
+        deleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
       },
       document_types: {
         findUnique: jest.fn(() =>
@@ -86,6 +89,7 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       },
       documents: {
         findMany: jest.fn(() => Promise.resolve(proposalDocs)),
+        count: jest.fn(() => Promise.resolve(0)),
       },
       $transaction: jest.fn(
         (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),

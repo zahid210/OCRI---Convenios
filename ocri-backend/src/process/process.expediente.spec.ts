@@ -40,11 +40,17 @@ describe('ProcessService · generateExpediente (reemplazo)', () => {
       Promise.resolve('2026/999-2026/expediente-tecnico(1).pdf'),
     );
     removeRel = jest.fn(() => Promise.resolve());
-    documentsDelete = jest.fn(() => Promise.resolve({ id: 42n }));
+    documentsDelete = jest.fn(() => Promise.resolve({ count: 1 }));
     documentsCreate = jest.fn(() => Promise.resolve({ id: 99n }));
 
     const tx = {
-      documents: { create: documentsCreate, delete: documentsDelete },
+      documents: {
+        create: documentsCreate,
+        deleteMany: documentsDelete,
+        findMany: jest.fn(() =>
+          Promise.resolve(existingDoc ? [existingDoc] : []),
+        ),
+      },
       process_events: { create: jest.fn(() => Promise.resolve({})) },
       agreements: { findUnique: jest.fn(() => Promise.resolve(agreement)) },
     };
@@ -63,7 +69,7 @@ describe('ProcessService · generateExpediente (reemplazo)', () => {
         findMany: jest.fn(() => Promise.resolve([])),
         findFirst: jest.fn(() => Promise.resolve(existingDoc)),
         create: documentsCreate,
-        delete: documentsDelete,
+        deleteMany: documentsDelete,
       },
       document_types: {
         findFirst: jest.fn(() => Promise.resolve({ id: 5n })),
@@ -119,7 +125,9 @@ describe('ProcessService · generateExpediente (reemplazo)', () => {
     // El merge ocurre antes de cualquier borrado.
     expect(mergeOpinionResponses).toHaveBeenCalledTimes(1);
     expect(documentsCreate).toHaveBeenCalledTimes(1);
-    expect(documentsDelete).toHaveBeenCalledWith({ where: { id: 42n } });
+    expect(documentsDelete).toHaveBeenCalledWith({
+      where: { id: { in: [42n] } },
+    });
 
     // Y el objeto viejo se purga al final, ya con el nuevo en su sitio.
     expect(removeRel).toHaveBeenCalledWith(

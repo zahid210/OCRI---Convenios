@@ -8,7 +8,9 @@ import { StorageService } from '../common/storage/storage.service';
 const requestRow = {
   id: 7n,
   agreement_id: 1n,
-  status: 'GENERADA',
+  status: 'ENVIADA',
+  adenda_id: null,
+  adendas: null,
   dependencias: { name: 'Dependencia X' },
 };
 
@@ -19,6 +21,7 @@ describe('ProcessService · avance a OPINIONES_COMPLETAS', () => {
   let agreementUpdates: Array<Record<string, unknown>>;
   let opinionUpdateManyArgs: Record<string, unknown> | undefined;
   let findManyArgs: Record<string, unknown> | undefined;
+  let opinionFindUnique: jest.Mock;
 
   beforeEach(async () => {
     statuses = [];
@@ -53,9 +56,13 @@ describe('ProcessService · avance a OPINIONES_COMPLETAS', () => {
       process_events: { create: jest.fn(() => Promise.resolve({})) },
     };
 
+    opinionFindUnique = jest.fn(() => Promise.resolve({ ...requestRow }));
     const prisma = {
       opinion_requests: {
-        findUnique: jest.fn(() => Promise.resolve({ ...requestRow })),
+        findUnique: opinionFindUnique,
+      },
+      documents: {
+        count: jest.fn(() => Promise.resolve(1)),
       },
       $transaction: jest.fn(
         (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
@@ -133,5 +140,24 @@ describe('ProcessService · avance a OPINIONES_COMPLETAS', () => {
     await service.validateOpinionRequest(7, { valid: true }, 3);
 
     expect(agreementUpdates).toHaveLength(0);
+  });
+
+  it('rechaza validar si está GENERADA (sin oficio) o si la adenda está cerrada', async () => {
+    opinionFindUnique.mockResolvedValueOnce({
+      ...requestRow,
+      status: 'GENERADA',
+    });
+    await expect(
+      service.validateOpinionRequest(7, { valid: true }, 3),
+    ).rejects.toThrow('ENVIADA');
+
+    opinionFindUnique.mockResolvedValueOnce({
+      ...requestRow,
+      adenda_id: 9n,
+      adendas: { status: 'CANCELADA' },
+    });
+    await expect(
+      service.validateOpinionRequest(7, { valid: true }, 3),
+    ).rejects.toThrow('CANCELADA');
   });
 });

@@ -111,10 +111,16 @@ describe('ReportsService', () => {
       expect(ventana).toBeLessThanOrEqual(91 * 86_400_000);
     });
 
-    it("mapea 'Vencido' a fechas fin anteriores a hoy", async () => {
+    it("mapea 'Vencido' a fechas fin anteriores a hoy o validity_status VENCIDO", async () => {
       await service.summary({ status: 'Vencido' });
-      const { lt } = ultimoWhere().end_date as { lt: Date };
-      expect(lt.getTime()).toBeLessThanOrEqual(hoy().getTime() + 1000);
+      const or = ultimoWhere().OR as Array<{
+        validity_status?: string;
+        end_date?: { lt: Date };
+      }>;
+      expect(or[0]).toEqual({ validity_status: 'VENCIDO' });
+      expect(or[1].end_date!.lt.getTime()).toBeLessThanOrEqual(
+        hoy().getTime() + 1000,
+      );
     });
 
     it('filtra por país exacto', async () => {
@@ -311,14 +317,17 @@ describe('ReportsService', () => {
       prisma.agreements.findMany.mockResolvedValue([
         convenio({
           id: 1n,
+          institution_id: 10n,
           institutions: { name: 'Instituto A', country: 'BRASIL' },
         }),
         convenio({
           id: 2n,
+          institution_id: 10n,
           institutions: { name: 'Instituto A', country: 'BRASIL' },
         }),
         convenio({
           id: 3n,
+          institution_id: 20n,
           institutions: { name: 'Instituto B', country: 'CHILE' },
         }),
       ]);
@@ -335,6 +344,7 @@ describe('ReportsService', () => {
       const filas = Array.from({ length: 15 }, (_, i) =>
         convenio({
           id: BigInt(i + 1),
+          institution_id: BigInt(100 + i),
           institutions: { name: `Inst ${i}`, country: 'PE' },
         }),
       );

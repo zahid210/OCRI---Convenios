@@ -48,6 +48,7 @@ const CONTENT_TYPES: Record<string, string> = {
 export class StorageService implements OnModuleInit {
   private readonly logger = new Logger(StorageService.name);
   private client: S3Client | null = null;
+  private readonly putLocks = new Map<string, Promise<void>>();
 
   /**
    * Falla el arranque si falta cualquier credencial. Un contenedor que no
@@ -166,6 +167,32 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
+   * Serializa operaciones `putUnique` que apuntan al mismo nombre base dentro
+   * del mismo directorio para evitar la carrera TOCTOU (`exists()` → `put()`).
+   */
+  private async withPutLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.putLocks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(
+      () => gate,
+      () => gate,
+    );
+    this.putLocks.set(key, tail);
+    await prev.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.putLocks.get(key) === tail) {
+        this.putLocks.delete(key);
+      }
+    }
+  }
+
+  /**
    * Sube el archivo en `dir` desambiguando el nombre con un contador si ya
    * existe (`dictamen.pdf`, `dictamen(1).pdf`, ...) y devuelve la ruta relativa
    * definitiva. Nunca sobrescribe un objeto existente antes del commit en BD.
@@ -177,27 +204,29 @@ export class StorageService implements OnModuleInit {
     _ignorePaths?: Iterable<string | null | undefined>,
   ): Promise<string> {
     void _ignorePaths;
-    const dot = filename.lastIndexOf('.');
-    const stem = dot > 0 ? filename.slice(0, dot) : filename;
-    const ext = dot > 0 ? filename.slice(dot) : '';
     const base = dir ? `${dir}/${filename}` : filename;
+    return this.withPutLock(base, async () => {
+      const dot = filename.lastIndexOf('.');
+      const stem = dot > 0 ? filename.slice(0, dot) : filename;
+      const ext = dot > 0 ? filename.slice(dot) : '';
 
-    if (!(await this.exists(base))) {
-      await this.put(base, body);
-      return base;
-    }
+      if (!(await this.exists(base))) {
+        await this.put(base, body);
+        return base;
+      }
 
-    for (let counter = 1; counter < 1000; counter += 1) {
-      const candidate = dir
-        ? `${dir}/${stem}(${counter})${ext}`
-        : `${stem}(${counter})${ext}`;
-      if (await this.exists(candidate)) continue;
-      await this.put(candidate, body);
-      return candidate;
-    }
-    throw new Error(
-      `No se pudo asignar un nombre libre para "${filename}" en "${dir}" (1000 colisiones).`,
-    );
+      for (let counter = 1; counter < 1000; counter += 1) {
+        const candidate = dir
+          ? `${dir}/${stem}(${counter})${ext}`
+          : `${stem}(${counter})${ext}`;
+        if (await this.exists(candidate)) continue;
+        await this.put(candidate, body);
+        return candidate;
+      }
+      throw new Error(
+        `No se pudo asignar un nombre libre para "${filename}" en "${dir}" (1000 colisiones).`,
+      );
+    });
   }
 
   /**

@@ -687,6 +687,7 @@ export default function CreatePropuestaPage() {
                 id="title"
                 type="text"
                 required
+                maxLength={510}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="EJ: CONVENIO ESPECÍFICO, CONVENIO MARCO, ETC."
@@ -704,6 +705,7 @@ export default function CreatePropuestaPage() {
               <textarea
                 id="name"
                 rows={3}
+                maxLength={500}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="DESCRIPCIÓN DEL PROPÓSITO DEL CONVENIO, ÁREAS DE COOPERACIÓN, MOVILIDAD ACADÉMICA, INVESTIGACIÓN CONJUNTA..."

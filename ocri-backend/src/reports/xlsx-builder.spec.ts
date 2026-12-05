@@ -40,4 +40,18 @@ describe('SimpleWorkbook / xlsx-builder', () => {
     expect(sheet?.getCellText(5, 1)).toBe('TOTAL');
     expect(sheet?.getCellText(5, 3)).toBe('4');
   });
+
+  it('elimina caracteres de control XML 1.0 y neutraliza prefijos de fórmula', () => {
+    const wb = new SimpleWorkbook();
+    const ws = wb.addWorksheet('Seguridad');
+    ws.addHeaderRow(['Título', 'Fórmula']);
+    ws.addDataRows([
+      [{ value: 'Convenio\u000B\u000C Limpio' }, { value: '=CMD()' }],
+    ]);
+
+    const parsed = readXlsxBuffer(wb.toBuffer());
+    const sheet = parsed.getWorksheet('Seguridad');
+    expect(sheet?.getCellText(2, 1)).toBe('Convenio Limpio');
+    expect(sheet?.getCellText(2, 2)).toBe("'=CMD()");
+  });
 });

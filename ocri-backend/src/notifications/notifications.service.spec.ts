@@ -33,6 +33,8 @@ describe('NotificationsService', () => {
     return d;
   };
 
+  const isoDe = (d: Date): string => d.toISOString().slice(0, 10);
+
   const convenio = (id: number, over: Record<string, unknown> = {}) => ({
     id: BigInt(id),
     tramite_code: `T-${id}`,
@@ -139,6 +141,7 @@ describe('NotificationsService', () => {
             },
             {
               status: 'VALIDADA',
+              response_date: enDias(-1),
               due_at: enDias(-1),
               dependencias: { name: 'OCRI' },
             },
@@ -147,31 +150,52 @@ describe('NotificationsService', () => {
       );
 
       const r = await service.findAll(7);
+      const expKey = `expired-2-${isoDe(enDias(-5))}`;
+      const expgKey = `expiring-1-${isoDe(enDias(30))}`;
+      const pendKey = 'pending_area-3-overdue';
 
       expect(r.total).toBe(3);
-      expect(r.items.map((i) => i.id)).toEqual([
-        'expired-2',
-        'expiring-1',
-        'pending_area-3',
-      ]);
-      expect(r.items.find((i) => i.id === 'expired-2')).toMatchObject({
+      expect(r.items.map((i) => i.id)).toEqual([expKey, expgKey, pendKey]);
+      expect(r.items.find((i) => i.id === expKey)).toMatchObject({
         type: 'expired',
         message: 'Convenio vencido',
       });
-      expect(r.items.find((i) => i.id === 'expiring-1')).toMatchObject({
+      expect(r.items.find((i) => i.id === expgKey)).toMatchObject({
         agreement_id: 1,
         type: 'expiring',
         dias_restantes: 30,
         message: 'Próximo a vencer en 30 día(s)',
       });
-      expect(r.items.find((i) => i.id === 'pending_area-3')?.message).toContain(
+      expect(r.items.find((i) => i.id === pendKey)?.message).toContain(
         '1 opinión(es) con plazo vencido: VRI',
       );
     });
 
+    it('mantiene en pending_area opiniones VALIDADAS que aún tienen response_date null', async () => {
+      mockQueries(
+        [],
+        [],
+        [
+          conOpiniones(4, [
+            {
+              status: 'VALIDADA',
+              response_date: null,
+              due_at: enDias(-1),
+              dependencias: { name: 'OAJ' },
+            },
+          ]),
+        ],
+      );
+
+      const r = await service.findAll(7);
+      expect(r.items).toHaveLength(1);
+      expect(r.items[0].id).toBe('pending_area-4-overdue');
+      expect(r.items[0].message).toContain('OAJ');
+    });
+
     it('excluye las claves ya reconocidas por el usuario', async () => {
       mockQueries([convenio(1, { end_date: enDias(30) })], [], []);
-      ackKeys = ['expiring-1'];
+      ackKeys = [`expiring-1-${isoDe(enDias(30))}`];
 
       const r = await service.findAll(7);
 
@@ -194,14 +218,15 @@ describe('NotificationsService', () => {
 
   describe('acknowledge', () => {
     it('persiste con skipDuplicates (idempotente ante acks simultáneos)', async () => {
+      const expgKey = `expiring-1-${isoDe(enDias(30))}`;
       mockQueries([convenio(1, { end_date: enDias(30) })], [], []);
 
-      const r = await service.acknowledge(7, ['expiring-1']);
+      const r = await service.acknowledge(7, [expgKey]);
 
       expect(ultimaLlamadaCreateMany()?.skipDuplicates).toBe(true);
       expect(dataInsertados()[0]).toMatchObject({
         user_id: 7n,
-        key: 'expiring-1',
+        key: expgKey,
       });
       expect(dataInsertados()[0].read_at).toBeInstanceOf(Date);
       expect(r).toEqual({ pending: 0 });
@@ -256,7 +281,10 @@ describe('NotificationsService', () => {
         dataInsertados()
           .map((d) => d.key)
           .sort(),
-      ).toEqual(['expired-2', 'expiring-1']);
+      ).toEqual([
+        `expired-2-${isoDe(enDias(-5))}`,
+        `expiring-1-${isoDe(enDias(30))}`,
+      ]);
       expect(r).toEqual({ pending: 0 });
     });
 
@@ -319,7 +347,7 @@ describe('NotificationsService', () => {
       });
     });
 
-    it('un rol de operación no recibe restricción de estado', async () => {
+    it('un rol de operación consulta alertas de vigencia solo sobre convenios formalizados', async () => {
       mockQueries(
         [convenio(1, { end_date: enDias(30) })],
         [convenio(2, { end_date: enDias(-5) })],
@@ -328,13 +356,21 @@ describe('NotificationsService', () => {
 
       await service.findAll(7, 'admin');
 
-      // expiring (sin OR) y expired (con OR) no llevan filtro de rol...
+      // expiring (sin OR) y expired (con OR) se acotan a convenios formalizados
+      // (nunca propuestas) sin aplicar la restricción adicional del rol viewer.
       const porVencer = llamadas().find(
         ([a]) => !a.where.OR && !a.where.opinion_requests,
       );
       const vencidos = llamadas().find(([a]) => a.where.OR);
-      expect(porVencer?.[0].where.process_status).toBeUndefined();
-      expect(vencidos?.[0].where.process_status).toBeUndefined();
+      const convenios = [
+        'SUSCRITO',
+        'REGISTRADO',
+        'PUBLICADO',
+        'EN_SEGUIMIENTO',
+        'SEGUIMIENTO_CONCLUIDO',
+      ];
+      expect(porVencer?.[0].where.process_status).toEqual({ in: convenios });
+      expect(vencidos?.[0].where.process_status).toEqual({ in: convenios });
 
       // ...y la consulta de opiniones mantiene su filtro base en trámite.
       const opiniones = llamadas().find(([a]) => a.where.opinion_requests);

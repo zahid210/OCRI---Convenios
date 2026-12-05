@@ -13,5 +13,6 @@ export class CreateInstitutionDto {
 
   @IsNotEmpty({ message: 'El tipo es obligatorio' })
   @IsString()
+  @MaxLength(100)
   type: string;
 }

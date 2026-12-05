@@ -1,4 +1,8 @@
-import { escapeHtml } from '../process/oficio-html';
+import {
+  buildOficioHeaderHtml,
+  buildOficioSignatureHtml,
+  escapeHtml,
+} from '../process/oficio-html';
 
 export interface SolicitudAssets {
   logoIzq: string;
@@ -41,6 +45,7 @@ export function buildSolicitudHtml(params: {
   } = params;
 
   const fecha = new Date().toLocaleDateString('es-PE', {
+    timeZone: 'America/Lima',
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -72,25 +77,10 @@ export function buildSolicitudHtml(params: {
   const destinatarioRol =
     responsableRole || institutionName || 'Instituci&oacute;n contraparte';
 
-  const img = (uri: string, alt: string) =>
-    uri ? `<img src="${uri}" alt="${alt}"/>` : '';
-
   return `
-    <div contenteditable="false">
-      <div class="header-table">
-        <div class="header-logo-left">${img(assets.logoIzq, 'Logo UNCP')}</div>
-        <div class="header-text">
-          <p class="univ-name">UNIVERSIDAD NACIONAL DEL CENTRO DEL PERU</p>
-          <p class="office-name">OFICINA DE COOPERACION Y RELACIONES INTERNACIONALES</p>
-        </div>
-        <div class="header-logo-right">${img(assets.logoDer, 'Logo OCRI')}</div>
-      </div>
-      <div class="epigraph">
-        "A&ntilde;o de la Recuperaci&oacute;n y Consolidaci&oacute;n de la Econom&iacute;a Peruana"
-      </div>
-    </div>
+    ${buildOficioHeaderHtml(assets)}
     <div class="doc-date">Huancayo, ${fecha}</div>
-    <div class="doc-number" contenteditable="false">OFICIO N&deg; ${escapeHtml(oficioNumber)}</div>
+    <div class="doc-number">OFICIO N&deg; ${escapeHtml(oficioNumber)}</div>
     <div class="addressee">
       <p><strong>${escapeHtml(destinatarioNombre)}</strong></p>
       <p class="role">${escapeHtml(destinatarioRol)}</p>
@@ -112,15 +102,7 @@ export function buildSolicitudHtml(params: {
       Sin otro particular, propicio la ocasi&oacute;n para expresarle las muestras de mi consideraci&oacute;n y estima personal.
     </div>
     <div class="signature-atentamente">Atentamente,</div>
-    <div class="signature-section" contenteditable="false">
-      <div class="signature-box">
-        ${assets.firmaSello ? `<div class="signature-img">${img(assets.firmaSello, 'Firma y sello')}</div>` : ''}
-        <div class="signature-line">
-          <p class="signature-name">ANA MARIA HUACAYCHUCO RUIZ</p>
-          <p class="signature-title">Jefe de Cooperaci&oacute;n y Relaciones Internacionales</p>
-        </div>
-      </div>
-    </div>
+    ${buildOficioSignatureHtml(assets.firmaSello)}
     <div class="footer">
       c.c. Archivo
     </div>

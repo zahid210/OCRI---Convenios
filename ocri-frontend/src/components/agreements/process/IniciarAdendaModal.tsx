@@ -146,6 +146,7 @@ export default function IniciarAdendaModal({
           </label>
           <textarea
             rows={2}
+            maxLength={1000}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Ej: Ampliación del plazo de vigencia por 2 años adicionales..."

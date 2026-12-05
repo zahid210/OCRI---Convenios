@@ -4,8 +4,9 @@ export class CreateDependenciaDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(30)
-  @Matches(/^[\w.-]+$/, {
-    message: 'code solo admite letras, números, guiones y puntos',
+  @Matches(/^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,29}$/, {
+    message:
+      'code solo admite letras, números, guiones y puntos (sin ".." ni punto inicial)',
   })
   code: string;
 

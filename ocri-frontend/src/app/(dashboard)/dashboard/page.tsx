@@ -7,8 +7,6 @@ import { useUser } from "@/components/user-provider";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getAgreementCode } from "@/lib/utils";
-import { PROCESS_STATUS_LABELS } from "@/components/agreements/process/shared";
-import { isProposal as isProposalStatus } from "@/components/agreements/process/AgreementHeader";
 import type { ProcessStatus } from "@/types/agreements";
 import { ClickableTableRow } from "@/components/ui/clickable-table-row";
 import {
@@ -30,6 +28,9 @@ interface Agreement {
   resolution_number?: string | null;
   tramite_code?: string | null;
   title?: string;
+  agreement_types?: {
+    name?: string;
+  };
   institutions?: {
     name?: string;
     country?: string;
@@ -78,7 +79,7 @@ export default function DashboardPage() {
           fetchApi<ReportsSummaryResponse>("/reports/summary", {
             signal: controller.signal,
           }),
-          fetchApi<AgreementsResponse>("/agreements?per_page=5", {
+          fetchApi<AgreementsResponse>("/agreements?scope=convenios&per_page=5", {
             signal: controller.signal,
           }),
         ]);
@@ -234,17 +235,13 @@ export default function DashboardPage() {
                   </tr>
                 ) : (
                   recentAgreements.map((agreement) => {
-                    const isProposal = isProposalStatus(
-                      agreement.process_status,
-                    );
-                    const isRejected =
-                      agreement.process_status === "NO_SUSCRITO";
                     const isSuspended =
                       agreement.validity_status === "SUSPENDIDO";
                     const isRescinded =
                       agreement.validity_status === "RESCINDIDO";
                     const isExpired =
                       agreement.temporal_status === "VENCIDO" ||
+                      agreement.validity_status === "VENCIDO" ||
                       (agreement.temporal_status === undefined &&
                         agreement.end_date &&
                         agreement.end_date.slice(0, 10) <
@@ -254,50 +251,39 @@ export default function DashboardPage() {
                             month: "2-digit",
                             day: "2-digit",
                           }).format(new Date()));
-                    const stateLabel = isRejected
-                      ? PROCESS_STATUS_LABELS.NO_SUSCRITO
-                      : isProposal
-                        ? PROCESS_STATUS_LABELS[
-                            agreement.process_status ?? "RECEPCIONADA"
-                          ]
-                        : isRescinded
-                          ? "Rescindido"
-                          : isSuspended
-                            ? "Suspendido"
-                            : agreement.temporal_status === "POR_VENCER"
-                              ? "Por vencer"
-                              : isExpired
-                                ? "Vencido"
-                                : "Vigente";
-                    const stateBadge = isRejected || isRescinded
-                      ? "bg-red-50 text-red-700 border-red-200"
-                      : isProposal ||
-                          isSuspended ||
-                          agreement.temporal_status === "POR_VENCER"
-                        ? "bg-amber-50 text-amber-800 border-amber-200"
-                        : isExpired
-                          ? "bg-red-50 text-red-700 border-red-200"
-                          : "bg-green-50 text-green-700 border-green-200";
+                    const stateLabel = isRescinded
+                      ? "Rescindido"
+                      : isSuspended
+                        ? "Suspendido"
+                        : agreement.temporal_status === "POR_VENCER"
+                          ? "Por vencer"
+                          : isExpired
+                            ? "Vencido"
+                            : agreement.temporal_status === "SIN_FECHA"
+                              ? "Sin fecha"
+                              : "Vigente";
+                    const stateBadge =
+                      isRescinded || isExpired
+                        ? "bg-red-50 text-red-700 border-red-200"
+                        : isSuspended ||
+                            agreement.temporal_status === "POR_VENCER"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : agreement.temporal_status === "SIN_FECHA"
+                            ? "bg-gray-50 text-gray-600 border-gray-200"
+                            : "bg-green-50 text-green-700 border-green-200";
                     return (
                       <ClickableTableRow
                         key={agreement.id}
                         className="hover:bg-gray-50 transition-colors cursor-pointer"
-                        onClick={() =>
-                          router.push(
-                            isProposal
-                              ? `/propuestas/${agreement.id}`
-                              : `/convenios/${agreement.id}`,
-                          )
-                        }
-                        ariaLabel={`Abrir ${isProposal || isRejected ? "propuesta" : "convenio"} ${agreement.title || agreement.resolution_number || agreement.id}`}
+                        onClick={() => router.push(`/convenios/${agreement.id}`)}
+                        ariaLabel={`Abrir convenio ${agreement.title || agreement.resolution_number || agreement.id}`}
                       >
                         <td className="py-3 px-4 text-sm text-gray-800">
                           <span
                             className="block line-clamp-2 min-w-0"
                             title={agreement.title}
                           >
-                            {agreement.title ||
-                              `${isProposal || isRejected ? "Propuesta" : "Convenio"} #${agreement.id}`}
+                            {agreement.title || `Convenio #${agreement.id}`}
                           </span>
                           {getAgreementCode(agreement) && (
                             <span className="block text-[11px] font-mono text-primary-hover font-semibold">
@@ -305,16 +291,8 @@ export default function DashboardPage() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`inline-block px-2 py-1 text-xs border font-medium ${
-                              isProposal || isRejected
-                                ? "bg-blue-50 text-blue-700 border-blue-200"
-                                : "bg-primary text-white border-primary"
-                            }`}
-                          >
-                            {isProposal || isRejected ? "Propuesta" : "Convenio"}
-                          </span>
+                        <td className="py-3 px-4 text-sm text-gray-600">
+                          {agreement.agreement_types?.name || "—"}
                         </td>
                         <td className="py-3 px-4 text-sm text-gray-600 hidden sm:table-cell">
                           {agreement.institutions?.name || "No especificada"}

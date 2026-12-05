@@ -15,7 +15,11 @@ import {
   normalizeUploadName,
   storeUploadedDocument,
 } from '../common/uploads.config';
-import { serializeBigInt, utcToday } from '../common/process.constants';
+import {
+  serializeBigInt,
+  toUtcDateOnly,
+  utcToday,
+} from '../common/process.constants';
 import { isRestrictedRole, isVisibleToRestricted } from '../common/visibility';
 import { stripDocumentFilePaths } from '../common/document-view';
 import { CreateAdendaDto } from './dto/create-adenda.dto';
@@ -43,7 +47,7 @@ function parseCalendarDate(raw: string): Date {
   if (Number.isNaN(d.getTime())) {
     throw new BadRequestException('Fecha inválida.');
   }
-  return d;
+  return toUtcDateOnly(d);
 }
 
 @Injectable()
@@ -83,7 +87,7 @@ export class AdendasService {
         agreement_id: agreementId,
         stage: 'ETAPA_3_SEGUIMIENTO',
         event_type: eventType,
-        description,
+        description: description ? description.slice(0, 500) : '',
         actor_user_id: userId ? BigInt(userId) : null,
         ...(metadata
           ? { metadata: JSON.parse(JSON.stringify(metadata)) as never }
@@ -154,15 +158,6 @@ export class AdendasService {
       );
     }
 
-    const openAdenda = await this.prisma.adendas.findFirst({
-      where: { agreement_id: BigInt(agreementId), status: 'EN_OPINIONES' },
-    });
-    if (openAdenda) {
-      throw new BadRequestException(
-        `Ya existe una adenda en curso (Adenda N° ${String(openAdenda.correlative).padStart(2, '0')}). Regístrela o cancélela antes de iniciar otra.`,
-      );
-    }
-
     const uniqueDepIds = Array.from(new Set(dto.dependencia_ids));
     const deps = await this.prisma.dependencias.findMany({
       where: { id: { in: uniqueDepIds.map((id) => BigInt(id)) } },
@@ -183,6 +178,28 @@ export class AdendasService {
 
     const created = await this.prisma
       .$transaction(async (tx) => {
+        const freshAgreement = await tx.agreements.findUnique({
+          where: { id: BigInt(agreementId) },
+          select: { process_status: true },
+        });
+        if (!freshAgreement) {
+          throw new NotFoundException('Convenio no encontrado');
+        }
+        if (freshAgreement.process_status !== 'EN_SEGUIMIENTO') {
+          throw new BadRequestException(
+            `Las adendas solo pueden solicitarse cuando el convenio está EN_SEGUIMIENTO. Estado actual: ${freshAgreement.process_status}`,
+          );
+        }
+
+        const openAdenda = await tx.adendas.findFirst({
+          where: { agreement_id: BigInt(agreementId), status: 'EN_OPINIONES' },
+        });
+        if (openAdenda) {
+          throw new BadRequestException(
+            `Ya existe una adenda en curso (Adenda N° ${String(openAdenda.correlative).padStart(2, '0')}). Regístrela o cancélela antes de iniciar otra.`,
+          );
+        }
+
         const agg = await tx.adendas.aggregate({
           where: { agreement_id: BigInt(agreementId) },
           _max: { correlative: true },
@@ -268,21 +285,20 @@ export class AdendasService {
         'Solo se pueden agregar solicitudes de opinión mientras la adenda está EN_OPINIONES.',
       );
     }
+    if (adenda.agreements.process_status !== 'EN_SEGUIMIENTO') {
+      throw new BadRequestException(
+        `El convenio debe estar EN_SEGUIMIENTO para gestionar adendas. Estado actual: ${adenda.agreements.process_status}`,
+      );
+    }
 
     const uniqueDepIds = Array.from(new Set(dependenciaIds));
-    const existing = await this.prisma.opinion_requests.findMany({
-      where: {
-        adenda_id: adenda.id,
-        dependencia_id: { in: uniqueDepIds.map((id) => BigInt(id)) },
-      },
-      select: { dependencia_id: true },
+    const deps = await this.prisma.dependencias.findMany({
+      where: { id: { in: uniqueDepIds.map((id) => BigInt(id)) } },
+      select: { id: true },
     });
-    const existingSet = new Set(existing.map((e) => Number(e.dependencia_id)));
-    const toCreate = uniqueDepIds.filter((id) => !existingSet.has(id));
-
-    if (toCreate.length === 0) {
+    if (deps.length !== uniqueDepIds.length) {
       throw new BadRequestException(
-        'Todas las dependencias seleccionadas ya tienen una solicitud en esta adenda.',
+        'Algunas dependencias seleccionadas no existen.',
       );
     }
 
@@ -293,34 +309,65 @@ export class AdendasService {
     const dueDate = utcToday();
     dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
 
-    await this.prisma.$transaction(async (tx) => {
-      const now = new Date();
-      for (const depId of toCreate) {
-        await tx.opinion_requests.create({
-          data: {
-            agreement_id: adenda.agreement_id,
-            dependencia_id: BigInt(depId),
+    const addedCount = await this.prisma
+      .$transaction(async (tx) => {
+        const existing = await tx.opinion_requests.findMany({
+          where: {
             adenda_id: adenda.id,
-            stage: 'ETAPA_3_SEGUIMIENTO',
-            status: 'GENERADA',
-            due_at: dueDate,
-            created_at: now,
-            updated_at: now,
+            dependencia_id: { in: uniqueDepIds.map((id) => BigInt(id)) },
           },
+          select: { dependencia_id: true },
         });
-      }
+        const existingSet = new Set(
+          existing.map((e) => Number(e.dependencia_id)),
+        );
+        const toCreate = uniqueDepIds.filter((id) => !existingSet.has(id));
 
-      await this.logEvent(
-        tx,
-        adenda.agreement_id,
-        'ADENDA_OPINIONES_AGREGADAS',
-        `Se agregaron ${toCreate.length} solicitud(es) de opinión a la Adenda N° ${String(adenda.correlative).padStart(2, '0')}.`,
-        userId,
-        { adenda_id: adendaId, dependencia_ids: toCreate },
-      );
-    });
+        if (toCreate.length === 0) {
+          throw new BadRequestException(
+            'Todas las dependencias seleccionadas ya tienen una solicitud en esta adenda.',
+          );
+        }
 
-    return serializeBigInt({ added: toCreate.length });
+        const now = new Date();
+        for (const depId of toCreate) {
+          await tx.opinion_requests.create({
+            data: {
+              agreement_id: adenda.agreement_id,
+              dependencia_id: BigInt(depId),
+              adenda_id: adenda.id,
+              stage: 'ETAPA_3_SEGUIMIENTO',
+              status: 'GENERADA',
+              due_at: dueDate,
+              created_at: now,
+              updated_at: now,
+            },
+          });
+        }
+
+        await this.logEvent(
+          tx,
+          adenda.agreement_id,
+          'ADENDA_OPINIONES_AGREGADAS',
+          `Se agregaron ${toCreate.length} solicitud(es) de opinión a la Adenda N° ${String(adenda.correlative).padStart(2, '0')}.`,
+          userId,
+          { adenda_id: adendaId, dependencia_ids: toCreate },
+        );
+        return toCreate.length;
+      })
+      .catch((err) => {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002'
+        ) {
+          throw new ConflictException(
+            'Una o más dependencias ya tienen una solicitud registrada en esta adenda.',
+          );
+        }
+        throw err;
+      });
+
+    return serializeBigInt({ added: addedCount });
   }
 
   async registerAdenda(
@@ -429,24 +476,68 @@ export class AdendasService {
           'Debe incluir al menos un responsable válido.',
         );
       }
-      const mapped: ResponsablePayload[] = raw
-        .map((r: Record<string, unknown>): ResponsablePayload => {
-          const side: 'UNCP' | 'CONTRAPARTE' =
-            r.side === 'CONTRAPARTE' ? 'CONTRAPARTE' : 'UNCP';
-          return {
-            name: typeof r.name === 'string' ? r.name.trim() : '',
-            role: typeof r.role === 'string' ? r.role.trim() : undefined,
-            side,
-            email: typeof r.email === 'string' ? r.email.trim() : undefined,
-            phone: typeof r.phone === 'string' ? r.phone.trim() : undefined,
-          };
-        })
-        .filter((r) => r.name.length > 0);
-
-      if (mapped.length === 0) {
+      if (raw.length > 30) {
         throw new BadRequestException(
-          'Cada responsable debe tener un nombre válido.',
+          'No se pueden registrar más de 30 responsables en una adenda.',
         );
+      }
+      const mapped: ResponsablePayload[] = [];
+      for (let i = 0; i < raw.length; i++) {
+        const entry: unknown = raw[i];
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          throw new BadRequestException(
+            `Responsable #${i + 1} tiene formato inválido.`,
+          );
+        }
+        const rec = entry as Record<string, unknown>;
+        const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+        if (!name) {
+          throw new BadRequestException(
+            'Cada responsable debe tener un nombre válido.',
+          );
+        }
+        if (name.length > 255) {
+          throw new BadRequestException(
+            `Responsable #${i + 1}: name no debe exceder 255 caracteres.`,
+          );
+        }
+        const role =
+          typeof rec.role === 'string'
+            ? rec.role.trim() || undefined
+            : undefined;
+        if (role && role.length > 150) {
+          throw new BadRequestException(
+            `Responsable #${i + 1}: role no debe exceder 150 caracteres.`,
+          );
+        }
+        const email =
+          typeof rec.email === 'string'
+            ? rec.email.trim() || undefined
+            : undefined;
+        if (
+          email &&
+          (email.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        ) {
+          throw new BadRequestException(
+            `Responsable #${i + 1}: email debe ser un correo válido (máx. 255 caracteres).`,
+          );
+        }
+        const phone =
+          typeof rec.phone === 'string'
+            ? rec.phone.trim() || undefined
+            : undefined;
+        if (phone && phone.length > 50) {
+          throw new BadRequestException(
+            `Responsable #${i + 1}: phone no debe exceder 50 caracteres.`,
+          );
+        }
+        mapped.push({
+          name,
+          role,
+          side: rec.side === 'CONTRAPARTE' ? 'CONTRAPARTE' : 'UNCP',
+          email,
+          phone,
+        });
       }
       parsedResponsables = mapped;
     }
@@ -498,12 +589,46 @@ export class AdendasService {
           },
         });
 
+        const freshAgreement = await tx.agreements.findUniqueOrThrow({
+          where: { id: adenda.agreement_id },
+          select: {
+            process_status: true,
+            validity_status: true,
+            end_date: true,
+          },
+        });
+        if (freshAgreement.process_status !== 'EN_SEGUIMIENTO') {
+          throw new BadRequestException(
+            `El convenio debe estar EN_SEGUIMIENTO para registrar la adenda. Estado actual: ${freshAgreement.process_status}`,
+          );
+        }
+
+        const freshRequests = await tx.opinion_requests.findMany({
+          where: { adenda_id: adenda.id },
+          select: { status: true, response_date: true },
+        });
+        const freshPending = freshRequests.filter((r) => !isResolved(r));
+        if (freshPending.length > 0) {
+          throw new BadRequestException(
+            `Aún hay ${freshPending.length} solicitud(es) de opinión sin validar o sin respuesta adjunta en esta adenda.`,
+          );
+        }
+        if (
+          !freshRequests.some(
+            (r) => r.status === 'VALIDADA' && r.response_date !== null,
+          )
+        ) {
+          throw new BadRequestException(
+            'Debe existir al menos una opinión validada con respuesta adjunta para registrar la adenda.',
+          );
+        }
+
         const adendaUpdate = await tx.adendas.updateMany({
           where: { id: adenda.id, status: 'EN_OPINIONES' },
           data: {
             status: 'REGISTRADA',
             resolution_number: resolutionNumber,
-            previous_end_date: adenda.agreements.end_date,
+            previous_end_date: freshAgreement.end_date,
             new_end_date: parsedNewEndDate,
             requires_work_plan: requiresWorkPlan,
             registered_at: now,
@@ -520,13 +645,11 @@ export class AdendasService {
         });
 
         if (parsedNewEndDate) {
-          const currentValidity = adenda.agreements.validity_status;
+          const currentValidity = freshAgreement.validity_status;
           const preservedSpecial =
             currentValidity === 'SUSPENDIDO' ||
             currentValidity === 'RESCINDIDO';
-          const todayUtc = new Date(
-            Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
-          );
+          const todayUtc = utcToday();
           const nextValidity = preservedSpecial
             ? currentValidity
             : parsedNewEndDate >= todayUtc
@@ -638,7 +761,7 @@ export class AdendasService {
       await tx.opinion_requests.updateMany({
         where: {
           adenda_id: adenda.id,
-          status: { in: ['GENERADA', 'ENVIADA', 'RESPONDIDA', 'OBSERVADA'] },
+          status: { not: 'CANCELADA' },
         },
         data: { status: 'CANCELADA', updated_at: now },
       });

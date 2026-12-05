@@ -55,7 +55,7 @@ async function bootstrap() {
   // en uploads.config.ts.
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (
-      req.method === 'POST' &&
+      ['POST', 'PUT', 'PATCH'].includes(req.method) &&
       req.headers['content-type']?.includes('multipart/form-data') &&
       Number(req.headers['content-length'] || 0) > MAX_TOTAL_UPLOAD_BYTES
     ) {

@@ -115,23 +115,28 @@ export class ReportsService {
       const now = utcToday();
 
       where.process_status = { in: POST_SIGN_STATUSES };
-      where.validity_status = { notIn: ['SUSPENDIDO', 'RESCINDIDO'] };
 
-      // Coherente con deriveTemporalStatus/deriveStatus (clasificación por fecha):
       if (filter.status === 'Vigente') {
+        where.validity_status = {
+          notIn: ['SUSPENDIDO', 'RESCINDIDO', 'VENCIDO'],
+        };
         const warningDate = new Date(now);
         warningDate.setUTCDate(
           warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS,
         );
         where.end_date = { gt: warningDate };
       } else if (filter.status === 'Por Vencer') {
+        where.validity_status = {
+          notIn: ['SUSPENDIDO', 'RESCINDIDO', 'VENCIDO'],
+        };
         const warningDate = new Date(now);
         warningDate.setUTCDate(
           warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS,
         );
         where.end_date = { gte: now, lte: warningDate };
       } else {
-        where.end_date = { lt: now };
+        where.validity_status = { notIn: ['SUSPENDIDO', 'RESCINDIDO'] };
+        where.OR = [{ validity_status: 'VENCIDO' }, { end_date: { lt: now } }];
       }
     }
 
@@ -169,6 +174,7 @@ export class ReportsService {
 
     if (a.validity_status === 'SUSPENDIDO') return 'Suspendido';
     if (a.validity_status === 'RESCINDIDO') return 'Rescindido';
+    if (a.validity_status === 'VENCIDO') return 'Vencido';
 
     const ts = deriveTemporalStatus(a.end_date).temporal_status;
     return TEMPORAL_STATUS_LABEL[ts] ?? ts;
@@ -280,15 +286,16 @@ export class ReportsService {
     > = {};
 
     for (const a of agreements) {
+      const key = String(a.institution_id);
       const name = a.institutions?.name || 'Sin institución';
-      if (!counts[name]) {
-        counts[name] = {
+      if (!counts[key]) {
+        counts[key] = {
           institucion: name,
           pais: this.normalizeCountry(a.institutions?.country),
           cantidad: 0,
         };
       }
-      counts[name].cantidad += 1;
+      counts[key].cantidad += 1;
     }
 
     return Object.values(counts).sort((x, y) => y.cantidad - x.cantidad);

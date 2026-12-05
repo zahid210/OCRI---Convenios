@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsEnum,
@@ -30,6 +31,9 @@ export class CreateAdendaDto {
   @ArrayMinSize(1, {
     message:
       'Debe seleccionar al menos una dependencia para solicitar opinión.',
+  })
+  @ArrayMaxSize(30, {
+    message: 'No puede seleccionar más de 30 dependencias.',
   })
   @Type(() => Number)
   @IsInt({ each: true })

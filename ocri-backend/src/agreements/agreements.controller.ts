@@ -8,7 +8,6 @@ import {
   Param,
   Delete,
   Query,
-  ParseIntPipe,
   Req,
   UseInterceptors,
   UploadedFiles,
@@ -19,6 +18,8 @@ import { AgreementsService } from './agreements.service';
 import { CreateAgreementDto } from './dto/create-agreement.dto';
 import { UpdateAgreementDto } from './dto/update-agreement.dto';
 import { FilterAgreementsDto } from './dto/filter-agreements.dto';
+import { SearchAgreementsDto } from './dto/search-agreements.dto';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { FLOW_ROLES, CREATOR_ROLES, READ_ROLES } from '../auth/role-sets';
 import { safeMulterOptions, UploadFile } from '../common/uploads.config';
@@ -58,10 +59,10 @@ export class AgreementsController {
   @Roles(...READ_ROLES)
   @Get('search')
   searchAgreements(
-    @Query('q') q: string | undefined,
+    @Query() query: SearchAgreementsDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.agreementsService.search(q, req.user?.role);
+    return this.agreementsService.search(query.q, req.user?.role);
   }
 
   /** Semáforo de convenios registrados y vigentes */
@@ -74,7 +75,7 @@ export class AgreementsController {
   @Roles(...READ_ROLES)
   @Get(':id')
   findOne(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.agreementsService.findOne(id, req.user?.role);
@@ -115,7 +116,7 @@ export class AgreementsController {
   @Roles(...FLOW_ROLES)
   @Patch(':id')
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() updateAgreementDto: UpdateAgreementDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -125,7 +126,7 @@ export class AgreementsController {
   @Roles(...FLOW_ROLES)
   @Put(':id')
   updatePut(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Body() updateAgreementDto: UpdateAgreementDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -135,7 +136,7 @@ export class AgreementsController {
   @Roles('admin')
   @Delete(':id')
   remove(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParsePositiveIntPipe) id: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.agreementsService.remove(id, req.user);
@@ -144,7 +145,7 @@ export class AgreementsController {
   @Roles('admin')
   @Delete('documents/:docId')
   removeAgreementDocument(
-    @Param('docId', ParseIntPipe) docId: number,
+    @Param('docId', ParsePositiveIntPipe) docId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.agreementsService.removeAgreementDocument(docId, req.user);

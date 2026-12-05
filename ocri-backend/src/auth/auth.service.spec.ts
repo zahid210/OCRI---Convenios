@@ -104,4 +104,24 @@ describe('AuthService · rate limiting de login (A-1)', () => {
       ).rejects.toThrow('Credenciales inválidas');
     }
   });
+
+  it('bloquea password spraying desde la misma IP tras 20 intentos en correos distintos (429)', async () => {
+    for (let i = 0; i < 20; i++) {
+      await expect(
+        service.login(
+          { email: `user${i}@uncp.edu.pe`, password: 'wrong' },
+          { ip: '10.0.0.50' },
+        ),
+      ).rejects.toThrow('Credenciales inválidas');
+    }
+
+    await expect(
+      service.login(
+        { email: 'otro@uncp.edu.pe', password: 'wrong' },
+        { ip: '10.0.0.50' },
+      ),
+    ).rejects.toMatchObject({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+    });
+  });
 });

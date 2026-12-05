@@ -5,7 +5,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { renderPdfFromHtml } from 'html-pdf-lite';
 import { PNG } from 'pngjs';
-import { agreementDir } from './uploads.config';
+import { agreementDir, currentLimaYear } from './uploads.config';
 import { StorageService } from './storage/storage.service';
 import { sanitizeOficioHtml } from './sanitize-oficio-html';
 import { renderListMarkersForPdf } from './oficio-lists';
@@ -31,7 +31,7 @@ export function normalizeOficioNumber(raw?: string): string {
     .replace(/-UNCP$/i, '')
     .replace(/[^\w.-]/g, '_');
 
-  const year = new Date().getFullYear();
+  const year = currentLimaYear();
   let number = noSuffix || '000';
   if (!/-\d{4}$/.test(number)) {
     number = `${number}-${year}`;
@@ -228,17 +228,28 @@ export class PdfMergerService {
     }
 
     // Ordenamos las parejas de la más reciente a la más antigua según la fecha
-    // de la Respuesta (la última en registrarse); si no hay respuesta, se usa
-    // la Solicitud y, en caso de empate, el created_at más reciente de la pareja.
+    // de respuesta de la opinión (`opinion_requests.response_date`); si falta,
+    // usamos el created_at más reciente de la pareja.
+    const responseTimeOf = (doc?: (typeof opinionDocs)[number]) =>
+      doc?.opinion_requests?.response_date
+        ? new Date(doc.opinion_requests.response_date).getTime()
+        : 0;
     const orderedPairs: Array<(typeof opinionDocs)[number]> = [];
     const sortedPairs = [...pairs.values()].sort((pairA, pairB) => {
-      const dateA = timeOf(pairA.respuesta) || timeOf(pairA.solicitud);
-      const dateB = timeOf(pairB.respuesta) || timeOf(pairB.solicitud);
-      if (dateA !== dateB) return dateB - dateA;
-      return (
-        Math.max(timeOf(pairA.respuesta), timeOf(pairA.solicitud)) -
-        Math.max(timeOf(pairB.respuesta), timeOf(pairB.solicitud))
+      const respA =
+        responseTimeOf(pairA.respuesta) || responseTimeOf(pairA.solicitud);
+      const respB =
+        responseTimeOf(pairB.respuesta) || responseTimeOf(pairB.solicitud);
+      if (respA !== respB) return respB - respA;
+      const createdA = Math.max(
+        timeOf(pairA.respuesta),
+        timeOf(pairA.solicitud),
       );
+      const createdB = Math.max(
+        timeOf(pairB.respuesta),
+        timeOf(pairB.solicitud),
+      );
+      return createdB - createdA;
     });
     for (const pair of sortedPairs) {
       if (pair.respuesta) orderedPairs.push(pair.respuesta);
@@ -263,6 +274,8 @@ export class PdfMergerService {
 
     const unreadable: string[] = [];
     let totalBytes = 0;
+    let totalPages = 0;
+    const MAX_EXPEDIENTE_PAGES = 1500;
     for (const doc of orderedDocs) {
       try {
         const pdfBytes = await this.storage.readRel(doc.file_path);
@@ -273,6 +286,12 @@ export class PdfMergerService {
           );
         }
         const srcDoc = await PDFDocument.load(pdfBytes);
+        totalPages += srcDoc.getPageCount();
+        if (totalPages > MAX_EXPEDIENTE_PAGES) {
+          throw new BadRequestException(
+            `El expediente técnico supera el límite de ${MAX_EXPEDIENTE_PAGES} páginas combinadas.`,
+          );
+        }
         const copiedPages = await mergedPdf.copyPages(
           srcDoc,
           srcDoc.getPageIndices(),
@@ -495,16 +514,13 @@ export class PdfMergerService {
     },
   ): Promise<string> {
     const template = await this.readOficioOpinionTemplate();
-    // El número digitado siempre gana sobre el que trae la plantilla, y ahora
-    // en un único punto para todos los tipos de oficio.
-    const bodyWithNumber = oficioNumber?.trim()
-      ? applyOficioNumberToBody(bodyHtml, normalizeOficioNumber(oficioNumber))
-      : bodyHtml;
+    // Respetamos el HTML editado por el usuario (incluyendo cualquier edición
+    // libre sobre `<div class="doc-number">`): los modales sincronizan el campo
+    // N° de Oficio hacia el HTML en tiempo real, y `oficioNumber` se usa aquí
+    // para el nombre del archivo PDF.
     // El motor de PDF no maqueta listas CSS: se prepagan los marcadores
     // (negrita, sangría y espaciado) antes de inyectar el cuerpo.
-    const bodyForPdf = renderListMarkersForPdf(
-      sanitizeOficioHtml(bodyWithNumber),
-    );
+    const bodyForPdf = renderListMarkersForPdf(sanitizeOficioHtml(bodyHtml));
     const fullHtml = template.replace('{{CUERPO}}', () => bodyForPdf);
 
     // 1mm = 72/25.4 pt. Los cuatro lados de la plantilla original: 30mm izq.

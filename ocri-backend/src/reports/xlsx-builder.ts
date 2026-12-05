@@ -81,13 +81,35 @@ const STYLE_IDX = {
   ODD_BOLD: 16,
 } as const;
 
+function stripIllegalXmlChars(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const valid =
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd);
+    if (valid) out += value[i];
+  }
+  return out;
+}
+
 function escapeXml(value: string): string {
-  return value
+  return stripIllegalXmlChars(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function sanitizeFormulaCell(value: string): string {
+  if (/^[ \t]*[=+\-@\t\r]/.test(value) && value.trim() !== '—') {
+    return `'${value}`;
+  }
+  return value;
 }
 
 function columnLetter(col1Based: number): string {
@@ -262,7 +284,10 @@ class WorksheetBuilder implements SimpleWorksheet {
             if (typeof val === 'number' && Number.isFinite(val)) {
               return `<c r="${ref}"${sAttr}><v>${val}</v></c>`;
             }
-            const text = typeof val === 'boolean' ? String(val) : String(val);
+            const rawText =
+              typeof val === 'boolean' ? String(val) : String(val);
+            const text =
+              typeof val === 'string' ? sanitizeFormulaCell(rawText) : rawText;
             return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${escapeXml(text)}</t></is></c>`;
           })
           .join('');

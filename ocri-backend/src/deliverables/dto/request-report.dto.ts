@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class RequestReportDto {
   @IsIn(['INFORME_SEMESTRAL', 'INFORME_FINAL'], {
@@ -8,5 +8,6 @@ export class RequestReportDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(50, { message: 'period no debe exceder 50 caracteres' })
   period?: string;
 }

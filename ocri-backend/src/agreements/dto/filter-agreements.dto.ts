@@ -1,4 +1,12 @@
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 import { VALID_TRANSITIONS } from '../../common/process.constants';
 
@@ -21,12 +29,13 @@ export class FilterAgreementsDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   search?: string;
 
-  /** Ámbito del flujo: propuestas en trámite, en etapa de registro o registrados */
+  /** Ámbito del flujo: propuestas en trámite, convenios formalizados, en registro o en seguimiento */
   @IsOptional()
-  @IsIn(['tramite', 'en_registro', 'registrados'])
-  scope?: 'tramite' | 'en_registro' | 'registrados';
+  @IsIn(['tramite', 'convenios', 'en_registro', 'registrados'])
+  scope?: 'tramite' | 'convenios' | 'en_registro' | 'registrados';
 
   /** Estado exacto del proceso (RECEPCIONADA, OPINIONES_EN_CURSO, ...) */
   @IsOptional()

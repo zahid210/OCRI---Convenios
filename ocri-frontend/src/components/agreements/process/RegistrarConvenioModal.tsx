@@ -96,6 +96,15 @@ export default function RegistrarConvenioModal({
       toast.error("Debe agregar al menos un responsable con nombre.");
       return;
     }
+    for (let i = 0; i < validResponsables.length; i++) {
+      const email = validResponsables[i].email.trim();
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        toast.error(
+          `El correo del responsable #${i + 1} no tiene un formato válido.`,
+        );
+        return;
+      }
+    }
     if (!file) {
       toast.error("Debe adjuntar el convenio firmado escaneado (PDF).");
       return;
@@ -158,6 +167,7 @@ export default function RegistrarConvenioModal({
           <input
             type="text"
             value={resolutionNumber}
+            maxLength={255}
             onChange={(e) =>
               setResolutionNumber(e.target.value.toUpperCase())
             }
@@ -270,6 +280,7 @@ export default function RegistrarConvenioModal({
                   <input
                     type="email"
                     value={resp.email}
+                    maxLength={255}
                     onChange={(e) =>
                       updateResponsable(idx, { email: e.target.value })
                     }
@@ -282,6 +293,7 @@ export default function RegistrarConvenioModal({
                   </label>
                   <input
                     value={resp.phone}
+                    maxLength={50}
                     onChange={(e) =>
                       updateResponsable(idx, { phone: e.target.value })
                     }

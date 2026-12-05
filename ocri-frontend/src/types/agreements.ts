@@ -232,6 +232,7 @@ export interface SeguimientoRow {
     total_entregables: number;
     entregables_registrados: number;
     plan_trabajo: SeguimientoEntregable | null;
+    planes_trabajo?: SeguimientoEntregable[];
     informes: SeguimientoEntregable[];
     adendas?: Array<{
         id: number;
@@ -283,7 +284,7 @@ export interface OpinionRequest {
     observations?: string | null;
     created_at?: string;
     updated_at?: string;
-    dependencias?: { code: string; name: string; kind: string };
+    dependencias?: { code: string; name: string };
     documents?: AgreementDocument[];
 }
 

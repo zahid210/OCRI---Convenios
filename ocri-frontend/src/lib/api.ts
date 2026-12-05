@@ -71,7 +71,10 @@ export async function fetchApi<T>(
 
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${apiPath(endpoint)}`, {
+    const targetUrl = /^https?:\/\//.test(endpoint)
+      ? endpoint
+      : `${API_URL}${apiPath(endpoint)}`;
+    response = await fetch(targetUrl, {
       ...options,
       headers,
     });
@@ -579,10 +582,13 @@ export async function submitDeliverable(
   if (responseDate) {
     formData.append("response_date", responseDate);
   }
-  return fetchApi(`/agreements/deliverables/${deliverableId}/submit`, {
-    method: "POST",
-    body: formData,
-  });
+  return fetchApi<{ monitoring_concluded?: boolean }>(
+    `/agreements/deliverables/${deliverableId}/submit`,
+    {
+      method: "POST",
+      body: formData,
+    },
+  );
 }
 
 /** OCRI registra que la contraparte aceptó la solicitud del entregable */
@@ -636,10 +642,13 @@ export async function evaluateDeliverable(
   decision: "APPROVED" | "OBSERVED",
   observations?: string,
 ) {
-  return fetchApi(`/agreements/deliverables/${deliverableId}/evaluate`, {
-    method: "POST",
-    body: JSON.stringify({ decision, observations }),
-  });
+  return fetchApi<{ monitoring_concluded?: boolean }>(
+    `/agreements/deliverables/${deliverableId}/evaluate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ decision, observations }),
+    },
+  );
 }
 
 /** OCRI elimina un informe (semestral o final) durante EN_SEGUIMIENTO */

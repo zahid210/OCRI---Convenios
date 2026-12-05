@@ -20,7 +20,7 @@ import {
   uploadOficioOpinion,
   validateOpinionRequest,
 } from "@/lib/api";
-import { fileName } from "@/lib/utils";
+import { fileName, formatDateLima, formatDateUtc } from "@/lib/utils";
 import AdjuntarDictamenModal from "./AdjuntarDictamenModal";
 import EnviarOficioOpinionModal from "./EnviarOficioOpinionModal";
 import GenerarOficioRectoradoModal from "./GenerarOficioRectoradoModal";
@@ -69,16 +69,6 @@ const ACTION_STATUSES = [
   "OPINIONES_EN_CURSO",
   "OPINIONES_COMPLETAS",
 ];
-
-function formatDateOnly(value?: string | null) {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  const yyyy = d.getUTCFullYear();
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  return `${dd}/${mm}/${yyyy}`;
-}
 
 /**
  * Último documento de un tipo dado asociado a una solicitud de opinión, sea el
@@ -139,14 +129,20 @@ export default function Stage1Propuesta({
   const documentFecha = (doc: {
     opinion_request_id?: number | null;
     created_at?: string;
+    document_types?: { code?: string } | null;
   }) => {
-    const request = doc.opinion_request_id
-      ? opinion_requests.find((r) => r.id === doc.opinion_request_id)
-      : undefined;
-    if (request?.response_date) {
-      return formatDateOnly(request.response_date);
+    if (
+      doc.opinion_request_id &&
+      doc.document_types?.code === "OFICIO_RESPUESTA_OPINION"
+    ) {
+      const request = opinion_requests.find(
+        (r) => r.id === doc.opinion_request_id,
+      );
+      if (request?.response_date) {
+        return formatDateUtc(request.response_date);
+      }
     }
-    return doc.created_at ? formatDateOnly(doc.created_at) : "—";
+    return doc.created_at ? formatDateLima(doc.created_at) : "—";
   };
 
   const documentTipoLabel = (doc: AgreementDocument) => {
@@ -202,6 +198,7 @@ export default function Stage1Propuesta({
   const [isGeneratingExpediente, setIsGeneratingExpediente] = useState(false);
 
   useEffect(() => {
+    if (!canManage) return;
     let cancelled = false;
     getActiveOpinionTargets()
       .then((targets) => {
@@ -213,7 +210,7 @@ export default function Stage1Propuesta({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canManage]);
 
   const actionsOpen = canManage && ACTION_STATUSES.includes(processStatus);
   const uploadedTypeCodes = new Set(
@@ -994,7 +991,11 @@ export default function Stage1Propuesta({
                               </>
                             )}
 
-                            {actionsOpen && hasOficio && req.status !== "VALIDADA" && req.status !== "OBSERVADA" && (
+                            {actionsOpen &&
+                              hasOficio &&
+                              req.status !== "VALIDADA" &&
+                              req.status !== "OBSERVADA" &&
+                              req.status !== "CANCELADA" && (
                               <>
                                 <button
                                   onClick={(e) => {
@@ -1087,11 +1088,7 @@ export default function Stage1Propuesta({
                               Fecha envío:
                             </span>{" "}
                             <span className="text-gray-800">
-                              {req.sent_at
-                                ? new Date(req.sent_at).toLocaleDateString(
-                                    "es-PE",
-                                  )
-                                : "—"}
+                              {req.sent_at ? formatDateLima(req.sent_at) : "—"}
                             </span>
                           </div>
                           {(req.sent_via === "ADESA" || Boolean(req.adesa_number)) && (
@@ -1175,11 +1172,7 @@ export default function Stage1Propuesta({
                               Fecha envío:
                             </span>{" "}
                             <span className="text-gray-800">
-                              {req.sent_at
-                                ? new Date(req.sent_at).toLocaleDateString(
-                                    "es-PE",
-                                  )
-                                : "—"}
+                              {req.sent_at ? formatDateLima(req.sent_at) : "—"}
                             </span>
                           </div>
                           <div>
@@ -1188,7 +1181,7 @@ export default function Stage1Propuesta({
                             </span>{" "}
                             <span className="text-gray-800">
                               {req.response_date
-                                ? formatDateOnly(req.response_date)
+                                ? formatDateUtc(req.response_date)
                                 : "—"}
                             </span>
                           </div>
@@ -1329,7 +1322,9 @@ export default function Stage1Propuesta({
 
       {showGenerateModal && (
         <SolicitarOpinionesModal
-          dependencies={defaultTargets}
+          dependencies={defaultTargets.filter(
+            (d) => !opinion_requests.some((r) => r.dependencia_id === d.id),
+          )}
           onGenerate={handleGenerateRequests}
           onCancel={() => setShowGenerateModal(false)}
         />

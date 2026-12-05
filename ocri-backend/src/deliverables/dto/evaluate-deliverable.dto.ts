@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class EvaluateDeliverableDto {
   @IsIn(['APPROVED', 'OBSERVED'], {
@@ -8,5 +8,6 @@ export class EvaluateDeliverableDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000, { message: 'observations no debe exceder 2000 caracteres' })
   observations?: string;
 }

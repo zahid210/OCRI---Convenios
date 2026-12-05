@@ -3,7 +3,6 @@ import {
   Controller,
   Get,
   Param,
-  ParseIntPipe,
   Post,
   Req,
   UploadedFile,
@@ -20,6 +19,8 @@ import { AdendasService } from './adendas.service';
 import { CreateAdendaDto } from './dto/create-adenda.dto';
 import { AddAdendaOpinionsDto } from './dto/add-adenda-opinions.dto';
 import { RegisterAdendaDto } from './dto/register-adenda.dto';
+import { CancelAdendaDto } from './dto/cancel-adenda.dto';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 
 interface AuthenticatedRequest {
   user?: {
@@ -37,7 +38,7 @@ export class AdendasController {
   @Roles(...READ_ROLES)
   @Get('agreements/:agreementId/adendas')
   getAdendas(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.adendasService.getAdendas(agreementId, req.user?.role);
@@ -46,7 +47,7 @@ export class AdendasController {
   @Roles(...FLOW_ROLES)
   @Post('agreements/:agreementId/adendas')
   createAdenda(
-    @Param('agreementId', ParseIntPipe) agreementId: number,
+    @Param('agreementId', ParsePositiveIntPipe) agreementId: number,
     @Body() dto: CreateAdendaDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -56,7 +57,7 @@ export class AdendasController {
   @Roles(...FLOW_ROLES)
   @Post('adendas/:adendaId/opinions')
   addAdendaOpinions(
-    @Param('adendaId', ParseIntPipe) adendaId: number,
+    @Param('adendaId', ParsePositiveIntPipe) adendaId: number,
     @Body() dto: AddAdendaOpinionsDto,
     @Req() req: AuthenticatedRequest,
   ) {
@@ -71,7 +72,7 @@ export class AdendasController {
   @Post('adendas/:adendaId/register')
   @UseInterceptors(FileInterceptor('file', safeMulterOptions()))
   registerAdenda(
-    @Param('adendaId', ParseIntPipe) adendaId: number,
+    @Param('adendaId', ParsePositiveIntPipe) adendaId: number,
     @Body() dto: RegisterAdendaDto,
     @UploadedFile() file: UploadFile | undefined,
     @Req() req: AuthenticatedRequest,
@@ -87,10 +88,10 @@ export class AdendasController {
   @Roles(...FLOW_ROLES)
   @Post('adendas/:adendaId/cancel')
   cancelAdenda(
-    @Param('adendaId', ParseIntPipe) adendaId: number,
-    @Body('reason') reason: string | undefined,
+    @Param('adendaId', ParsePositiveIntPipe) adendaId: number,
+    @Body() dto: CancelAdendaDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.adendasService.cancelAdenda(adendaId, reason, req.user?.id);
+    return this.adendasService.cancelAdenda(adendaId, dto.reason, req.user?.id);
   }
 }

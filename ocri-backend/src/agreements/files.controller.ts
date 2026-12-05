@@ -3,7 +3,6 @@ import {
   Get,
   Logger,
   Param,
-  ParseIntPipe,
   Req,
   Res,
   UnauthorizedException,
@@ -15,8 +14,13 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { READ_ROLES } from '../auth/role-sets';
 import { StorageService } from '../common/storage/storage.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { isRestrictedRole, isVisibleToRestricted } from '../common/visibility';
+import {
+  isRestrictedRole,
+  isVisibleToRestricted,
+  VIEWER_ALLOWED_DOC_CODES,
+} from '../common/visibility';
 import { sanitizeDownloadName } from '../common/document-view';
+import { ParsePositiveIntPipe } from '../common/pipes/parse-positive-int.pipe';
 
 interface AuthenticatedRequest extends Request {
   user?: {
@@ -108,7 +112,7 @@ export class FilesController {
   @Roles(...READ_ROLES)
   @Get('by-id/:docId')
   async serveById(
-    @Param('docId', ParseIntPipe) docId: number,
+    @Param('docId', ParsePositiveIntPipe) docId: number,
     @Req() req: AuthenticatedRequest,
     @Res() res: Response,
   ) {
@@ -124,6 +128,7 @@ export class FilesController {
         stage: true,
         opinion_request_id: true,
         adenda_id: true,
+        document_types: { select: { code: true } },
         adendas: { select: { status: true } },
         agreements: { select: { process_status: true } },
       },
@@ -132,12 +137,15 @@ export class FilesController {
       throw new NotFoundException(`Documento #${docId} no encontrado.`);
     }
 
+    const docCode = doc.document_types?.code;
     if (
       isRestrictedRole(user.role) &&
       (!isVisibleToRestricted(doc.agreements?.process_status) ||
         doc.stage === 'ETAPA_1_PROPUESTA' ||
         doc.opinion_request_id != null ||
-        (doc.adenda_id != null && doc.adendas?.status !== 'REGISTRADA'))
+        (doc.adenda_id != null && doc.adendas?.status !== 'REGISTRADA') ||
+        (docCode != null &&
+          !(VIEWER_ALLOWED_DOC_CODES as readonly string[]).includes(docCode)))
     ) {
       throw new NotFoundException(`Documento #${docId} no encontrado.`);
     }

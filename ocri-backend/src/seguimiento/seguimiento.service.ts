@@ -35,6 +35,7 @@ export interface TrackingRow {
   total_entregables: number;
   entregables_registrados: number;
   plan_trabajo: EntregableRow | null;
+  planes_trabajo: EntregableRow[];
   informes: EntregableRow[];
   adendas?: Array<{
     id: number;
@@ -121,10 +122,20 @@ export class SeguimientoService {
       period: d.period,
       version: d.version,
       submitted_at: d.submitted_at
-        ? d.submitted_at.toISOString().slice(0, 10)
+        ? new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Lima',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(d.submitted_at)
         : null,
       registered_at: d.registered_at
-        ? d.registered_at.toISOString().slice(0, 10)
+        ? new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Lima',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(d.registered_at)
         : null,
       tiene_solicitud: (d.documents?.length ?? 0) > 0,
     };
@@ -173,6 +184,7 @@ export class SeguimientoService {
       total_entregables: total,
       entregables_registrados: registrados,
       plan_trabajo: planTrabajo ? this.buildEntregable(planTrabajo) : null,
+      planes_trabajo: workPlans.map((wp) => this.buildEntregable(wp)),
       informes: informes.map((d) => this.buildEntregable(d)),
       adendas: (a.adendas ?? []).map((ad) => ({
         id: Number(ad.id),

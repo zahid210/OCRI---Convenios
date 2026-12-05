@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  CONVENTION_STATUSES,
   EXPIRATION_WARNING_DAYS,
   ProcessStatus,
   serializeBigInt,
@@ -69,7 +70,10 @@ export class NotificationsService {
     const items: NotificationItem[] = [];
 
     for (const a of expired) {
-      const key = `expired-${a.id}`;
+      const endIso = a.end_date
+        ? a.end_date.toISOString().slice(0, 10)
+        : 'none';
+      const key = `expired-${a.id}-${endIso}`;
       if (acknowledged.has(key)) continue;
       items.push({
         id: key,
@@ -83,7 +87,10 @@ export class NotificationsService {
     }
 
     for (const a of expiring) {
-      const key = `expiring-${a.id}`;
+      const endIso = a.end_date
+        ? a.end_date.toISOString().slice(0, 10)
+        : 'none';
+      const key = `expiring-${a.id}-${endIso}`;
       if (acknowledged.has(key)) continue;
       const days = a.end_date ? this.daysFromToday(a.end_date) : null;
       items.push({
@@ -101,23 +108,25 @@ export class NotificationsService {
       });
     }
 
+    const isPendingOpinion = (r: {
+      status: string;
+      response_date?: Date | null;
+    }) =>
+      r.status !== 'CANCELADA' &&
+      !(r.status === 'VALIDADA' && r.response_date != null);
+
     for (const a of withOpinions) {
-      const key = `pending_area-${a.id}`;
-      if (acknowledged.has(key)) continue;
       const requests = a.opinion_requests ?? [];
 
       const vencidas = requests.filter(
-        (r) =>
-          r.status !== 'VALIDADA' &&
-          r.status !== 'CANCELADA' &&
-          r.due_at &&
-          new Date(r.due_at) < now,
+        (r) => isPendingOpinion(r) && r.due_at && new Date(r.due_at) < now,
       );
-      const pendientes = requests.filter(
-        (r) => r.status !== 'VALIDADA' && r.status !== 'CANCELADA',
-      );
+      const pendientes = requests.filter((r) => isPendingOpinion(r));
 
       if (pendientes.length === 0) continue;
+
+      const key = `pending_area-${a.id}-${vencidas.length > 0 ? 'overdue' : 'pending'}`;
+      if (acknowledged.has(key)) continue;
 
       if (vencidas.length > 0) {
         const names = vencidas
@@ -280,15 +289,33 @@ export class NotificationsService {
       this.queryWithOpinions(restricted),
     ]);
 
+    const now = this.startOfToday();
     const keys: string[] = [];
-    for (const a of expired) keys.push(`expired-${a.id}`);
-    for (const a of expiring) keys.push(`expiring-${a.id}`);
+    for (const a of expired) {
+      const endIso = a.end_date
+        ? a.end_date.toISOString().slice(0, 10)
+        : 'none';
+      keys.push(`expired-${a.id}-${endIso}`);
+    }
+    for (const a of expiring) {
+      const endIso = a.end_date
+        ? a.end_date.toISOString().slice(0, 10)
+        : 'none';
+      keys.push(`expiring-${a.id}-${endIso}`);
+    }
     for (const a of withOpinions) {
       const requests = a.opinion_requests ?? [];
       const pendientes = requests.filter(
-        (r) => r.status !== 'VALIDADA' && r.status !== 'CANCELADA',
+        (r) =>
+          r.status !== 'CANCELADA' &&
+          !(r.status === 'VALIDADA' && r.response_date != null),
       );
-      if (pendientes.length > 0) keys.push(`pending_area-${a.id}`);
+      if (pendientes.length > 0) {
+        const hasOverdue = pendientes.some(
+          (r) => r.due_at && new Date(r.due_at) < now,
+        );
+        keys.push(`pending_area-${a.id}-${hasOverdue ? 'overdue' : 'pending'}`);
+      }
     }
     return keys;
   }
@@ -304,19 +331,21 @@ export class NotificationsService {
   }
 
   /**
-   * Filtro de estado que confina al rol restringido a los convenios visibles.
-   * Vacío para los roles de operación (ven todo).
+   * Filtro de estado para alertas de vigencia (vencidos / por vencer): siempre
+   * restringido a convenios formalizados (nunca propuestas) y confinado aún más
+   * si el rol es restringido (`viewer`).
    */
-  private restrictedStatusWhere(
+  private conventionStatusWhere(
     restricted: boolean,
   ): Prisma.agreementsWhereInput {
-    return restricted
-      ? {
-          process_status: {
-            in: restrictStatusList(undefined) as ProcessStatus[],
-          },
-        }
-      : {};
+    const statuses = restricted
+      ? (restrictStatusList({ in: CONVENTION_STATUSES }) as ProcessStatus[])
+      : CONVENTION_STATUSES;
+    return {
+      process_status: {
+        in: statuses,
+      },
+    };
   }
 
   private queryExpiring(restricted = false) {
@@ -325,7 +354,7 @@ export class NotificationsService {
     warningDate.setUTCDate(warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS);
     return this.prisma.agreements.findMany({
       where: {
-        ...this.restrictedStatusWhere(restricted),
+        ...this.conventionStatusWhere(restricted),
         validity_status: 'VIGENTE',
         end_date: { gte: now, lte: warningDate },
       },
@@ -344,7 +373,7 @@ export class NotificationsService {
     const now = this.startOfToday();
     return this.prisma.agreements.findMany({
       where: {
-        ...this.restrictedStatusWhere(restricted),
+        ...this.conventionStatusWhere(restricted),
         OR: [
           { validity_status: 'VENCIDO' },
           {
@@ -380,7 +409,12 @@ export class NotificationsService {
       where: {
         process_status: { in: statuses },
         opinion_requests: {
-          some: { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
+          some: {
+            OR: [
+              { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
+              { status: 'VALIDADA', response_date: null },
+            ],
+          },
         },
       },
       select: {
@@ -389,9 +423,15 @@ export class NotificationsService {
         title: true,
         resolution_number: true,
         opinion_requests: {
-          where: { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
+          where: {
+            OR: [
+              { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
+              { status: 'VALIDADA', response_date: null },
+            ],
+          },
           select: {
             status: true,
+            response_date: true,
             due_at: true,
             dependencias: { select: { name: true } },
           },

@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export class LoginDto {
@@ -9,6 +9,7 @@ export class LoginDto {
   )
   @IsEmail({}, { message: 'El correo electrónico no es válido' })
   @IsNotEmpty({ message: 'El correo es requerido' })
+  @MaxLength(255, { message: 'El correo no debe exceder 255 caracteres' })
   email: string;
 
   // En el login NO se exige la política de longitud del alta/cambio: una
@@ -16,5 +17,6 @@ export class LoginDto {
   // se aplica donde se define la credencial (CreateUserDto/UpdateUserDto).
   @IsString()
   @IsNotEmpty({ message: 'La contraseña es requerida' })
+  @MaxLength(128, { message: 'La contraseña no debe exceder 128 caracteres' })
   password: string;
 }

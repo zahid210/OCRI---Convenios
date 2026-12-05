@@ -33,13 +33,16 @@ export default function SeguimientoDetailPage({
     const [adendas, setAdendas] = useState<Adenda[]>([]);
     const [isLoadingDeliverables, setIsLoadingDeliverables] = useState(false);
     const hasLoadedDeliverablesRef = useRef(false);
+    const requestSeqRef = useRef(0);
 
     const loadData = useCallback(async () => {
+        const seq = ++requestSeqRef.current;
         try {
             setError(null);
             const data = (await getProcessStatus(
                 agreementId,
             )) as ProcessStatusResponse;
+            if (seq !== requestSeqRef.current) return;
             setStatus(data as unknown as ProcessDetail);
 
             if (ETAPA3_STATUSES.includes(data.agreement.process_status)) {
@@ -50,6 +53,7 @@ export default function SeguimientoDetailPage({
                     getDeliverables(agreementId),
                     getAdendas(agreementId),
                 ]);
+                if (seq !== requestSeqRef.current) return;
                 setDeliverables(rawDeliverables as Deliverable[]);
                 setAdendas(rawAdendas as Adenda[]);
                 hasLoadedDeliverablesRef.current = true;
@@ -59,14 +63,17 @@ export default function SeguimientoDetailPage({
                 hasLoadedDeliverablesRef.current = false;
             }
         } catch (err: unknown) {
+            if (seq !== requestSeqRef.current) return;
             const message =
                 err instanceof Error
                     ? err.message
                     : "Error al cargar el seguimiento";
             setError(message);
         } finally {
-            setIsLoading(false);
-            setIsLoadingDeliverables(false);
+            if (seq === requestSeqRef.current) {
+                setIsLoading(false);
+                setIsLoadingDeliverables(false);
+            }
         }
     }, [agreementId]);
 

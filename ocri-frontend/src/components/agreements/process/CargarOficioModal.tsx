@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown, FileText, Loader2, Upload } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { DateInput } from "@/components/ui/date-input";
+import { todayIsoLima } from "@/lib/utils";
 import { FilePicker, ModalShell } from "./shared";
 import type { OpinionRequest } from "@/types/agreements";
 
@@ -24,13 +25,6 @@ interface CargarOficioModalProps {
   onCancel: () => void;
 }
 
-/** Fecha local en formato `YYYY-MM-DD` (no usar toISOString: corre el día en UTC). */
-function todayIso() {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
 /**
  * Carga un oficio de solicitud de opinión que el usuario ya tenía emitido, en
  * lugar de generarlo desde el editor. Comparte con "Generar Oficio" los mismos
@@ -49,7 +43,7 @@ export default function CargarOficioModal({
   const [sendVia, setSendVia] = useState("ADESA");
   const [adesaNumber, setAdesaNumber] = useState("");
   const [oficioNumber, setOficioNumber] = useState("");
-  const [sentDate, setSentDate] = useState(todayIso());
+  const [sentDate, setSentDate] = useState(() => todayIsoLima());
   const [isUploading, setIsUploading] = useState(false);
 
   const handleSubmit = async () => {
@@ -142,6 +136,7 @@ export default function CargarOficioModal({
               </label>
               <input
                 value={adesaNumber}
+                maxLength={80}
                 onChange={(e) => setAdesaNumber(e.target.value)}
                 className="w-full border border-gray-300 px-3 py-2 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:border-gold"
                 placeholder="Ej: 355431"
@@ -154,6 +149,7 @@ export default function CargarOficioModal({
             </label>
             <input
               value={oficioNumber}
+              maxLength={80}
               onChange={(e) => setOficioNumber(e.target.value)}
               className="w-full border border-gray-300 px-3 py-2 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:border-gold"
               placeholder="Ej: 045-2026-OCRI"
