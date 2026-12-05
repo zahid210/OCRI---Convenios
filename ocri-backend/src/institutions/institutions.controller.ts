@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { CREATOR_ROLES, FLOW_ROLES } from '../auth/role-sets';
+import { CREATOR_ROLES, FLOW_ROLES, READ_ROLES } from '../auth/role-sets';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { FilterInstitutionsDto } from './dto/filter-institutions.dto';
@@ -41,6 +41,7 @@ export class InstitutionsController {
     return this.institutionsService.create(createDto, req.user);
   }
 
+  @Roles(...READ_ROLES)
   @Get()
   findAll(
     @Query() filterDto: FilterInstitutionsDto,
@@ -49,6 +50,7 @@ export class InstitutionsController {
     return this.institutionsService.findAll(filterDto, req.user?.role);
   }
 
+  @Roles(...READ_ROLES)
   @Get('search')
   search(@Query() query: SearchQueryDto) {
     return this.institutionsService.search(query.q);
@@ -70,6 +72,7 @@ export class InstitutionsController {
     return this.institutionsService.getTypes();
   }
 
+  @Roles(...READ_ROLES)
   @Get(':id')
   findOne(
     @Param('id', ParseIntPipe) id: number,

@@ -95,9 +95,11 @@ export default function InstitutionsIndexPage() {
 
   const handleSearchSubmit = (e: SyntheticEvent) => {
     e.preventDefault();
+    const trimmed = search.trim();
+    if (trimmed === activeSearch && page === 1) return;
     setLoading(true);
     setPage(1);
-    setActiveSearch(search.trim());
+    setActiveSearch(trimmed);
   };
 
   const openCreate = () => {
@@ -419,13 +421,19 @@ export default function InstitutionsIndexPage() {
         )}
       </div>
 
-      <InstitutionModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onSaved={handleSaved}
-        countries={countries}
-        institution={editingInstitution}
-      />
+      {modalOpen && (
+        <InstitutionModal
+          key={editingInstitution?.id ?? "new"}
+          isOpen={modalOpen}
+          onClose={() => {
+            setModalOpen(false);
+            setEditingInstitution(null);
+          }}
+          onSaved={handleSaved}
+          countries={countries}
+          institution={editingInstitution}
+        />
+      )}
     </div>
   );
 }

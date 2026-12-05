@@ -30,12 +30,18 @@ interface RequestWithUser extends ExpressRequest {
  */
 function clientContext(req: RequestWithUser): LoginContext {
   const forwarded = req.headers['x-forwarded-for'];
-  const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-    ?.split(',')[0]
-    ?.trim();
+  const rawForwarded = Array.isArray(forwarded)
+    ? forwarded[forwarded.length - 1]
+    : forwarded;
+  const hops =
+    rawForwarded
+      ?.split(',')
+      .map((h) => h.trim())
+      .filter(Boolean) ?? [];
+  const ipCandidate = hops[hops.length - 1] || req.ip || null;
   const userAgent = req.headers['user-agent'];
   return {
-    ip: first || req.ip || null,
+    ip: ipCandidate ? ipCandidate.slice(0, 45) : null,
     userAgent: typeof userAgent === 'string' ? userAgent.slice(0, 255) : null,
   };
 }

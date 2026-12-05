@@ -12,6 +12,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { fetchApi } from "@/lib/api";
+import { formatDateUtc } from "@/lib/utils";
 import type { NotificationItem } from "@/types/agreements";
 
 interface NotificationsResponse {
@@ -53,6 +54,7 @@ export function HeaderNotifications() {
   const [acknowledging, setAcknowledging] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
   // Contador de generación: se incrementa ante cada mutación (mark/reset). Sirve
   // para que el polling (cada 15s) no pise una actualización optimista en vuelo.
   const mutationEpochRef = useRef(0);
@@ -60,28 +62,41 @@ export function HeaderNotifications() {
   const load = async ({ silent = false, epoch = 0 } = {}) => {
     if (!silent) setLoading(true);
     setError(null);
+    const controller = new AbortController();
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = controller;
     try {
-      const res = await fetchApi<NotificationsResponse>("/notifications");
+      const res = await fetchApi<NotificationsResponse>("/notifications", {
+        signal: controller.signal,
+      });
       // Ignora la respuesta si hubo una mutación después de iniciar la petición.
       if (epoch !== mutationEpochRef.current) return;
       setData(res);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setError(
         err instanceof Error
           ? err.message
           : "No se pudieron cargar las notificaciones.",
       );
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
     let cancelled = false;
+    let activeController: AbortController | null = null;
 
     const poll = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       const epoch = mutationEpochRef.current;
-      fetchApi<NotificationsResponse>("/notifications")
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      fetchApi<NotificationsResponse>("/notifications", {
+        signal: controller.signal,
+      })
         .then((res) => {
           // No pisar el estado local con una lectura iniciada antes de una mutación.
           if (!cancelled && epoch === mutationEpochRef.current) setData(res);
@@ -91,13 +106,21 @@ export function HeaderNotifications() {
         });
     };
 
+    const handleVisibility = () => {
+      if (!document.hidden) poll();
+    };
+
     poll();
     // Actualización en tiempo real (polling) para mantener el badge al día.
     const timer = setInterval(poll, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       cancelled = true;
+      activeController?.abort();
+      pollAbortRef.current?.abort();
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
@@ -254,7 +277,7 @@ export function HeaderNotifications() {
                         </span>
                         <span className="mt-0.5 block text-[10px] text-gray-400">
                           {n.expediente}
-                          {n.fecha ? ` · ${n.fecha}` : ""}
+                          {n.fecha ? ` · ${formatDateUtc(n.fecha)}` : ""}
                         </span>
                       </span>
                       <span

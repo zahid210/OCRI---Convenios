@@ -19,7 +19,7 @@ import {
 } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { FLOW_ROLES } from '../auth/role-sets';
+import { FLOW_ROLES, READ_ROLES } from '../auth/role-sets';
 import { DeliverablesService } from './deliverables.service';
 import { safeMulterOptions } from '../common/uploads.config';
 import type { UploadFile } from '../common/uploads.config';
@@ -42,6 +42,7 @@ export class DeliverablesController {
 
   // ─── Consulta: listar entregables del convenio ─────────────────────────────
 
+  @Roles(...READ_ROLES)
   @Get(':agreementId/deliverables')
   getDeliverables(
     @Param('agreementId', ParseIntPipe) agreementId: number,

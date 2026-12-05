@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Agreement, PaginatedResponse, ProcessStatus } from "@/types/agreements";
 import { fetcher } from "@/lib/api";
+import { formatDateLima, getAgreementCode } from "@/lib/utils";
 import { useUser } from "@/components/user-provider";
 import { canCreate } from "@/lib/auth";
 import { Plus, Search, Eye, FileText, Loader2 } from "lucide-react";
@@ -84,9 +85,11 @@ export default function PropuestasPage() {
 
   const handleSearchSubmit = (e: SyntheticEvent) => {
     e.preventDefault();
+    const trimmed = search.trim();
+    if (trimmed === activeSearch && page === 1) return;
     setLoading(true);
     setPage(1);
-    setActiveSearch(search.trim());
+    setActiveSearch(trimmed);
   };
 
   const rows = data?.data ?? [];
@@ -116,7 +119,7 @@ export default function PropuestasPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Nombre, expediente, institución o país..."
+              placeholder="Título, institución o país..."
               className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-gray-300 focus:outline-none focus:border-gold text-gray-800 placeholder-gray-400"
             />
           </div>
@@ -207,9 +210,9 @@ export default function PropuestasPage() {
                             <div className="font-medium text-gray-800 text-sm line-clamp-2 pr-2">
                               {agreement.title || `Propuesta #${agreement.id}`}
                             </div>
-                            {agreement.tramite_code && (
+                            {getAgreementCode(agreement) && (
                               <div className="text-[11px] font-mono text-primary-hover font-semibold">
-                                {agreement.tramite_code}
+                                {getAgreementCode(agreement)}
                               </div>
                             )}
                           </div>
@@ -246,9 +249,7 @@ export default function PropuestasPage() {
 
                       <td className="py-5 px-5 text-center">
                         <span className="text-xs text-gray-500 font-mono">
-                          {agreement.created_at
-                            ? new Date(agreement.created_at).toLocaleDateString("es-PE")
-                            : "—"}
+                          {formatDateLima(agreement.created_at)}
                         </span>
                       </td>
 

@@ -23,12 +23,14 @@ async function aceptaQuery(datos: Record<string, unknown>): Promise<boolean> {
  * se ignoraba en silencio devolviendo datos sin filtrar.
  */
 describe('FilterReportsDto (validación de filtros de reportes)', () => {
-  it('expone exactamente los seis estados del reporte', () => {
+  it('expone exactamente los ocho estados del reporte', () => {
     expect(REPORT_STATUSES).toEqual([
       'En Trámite',
       'Vigente',
       'Por Vencer',
       'Vencido',
+      'Suspendido',
+      'Rescindido',
       'No Suscrito',
       'Sin Fecha',
     ]);

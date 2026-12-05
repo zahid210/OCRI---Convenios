@@ -15,6 +15,10 @@ services:
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Defina DB_ROOT_PASSWORD en .env}
     volumes:
       - db-data:/var/lib/mysql
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
       interval: 10s
@@ -27,6 +31,7 @@ services:
     restart: unless-stopped
     environment:
       PORT: "4000"
+      TZ: America/Lima
       # El puerto no se expone al host: lo consume el frontend por la red interna.
       DATABASE_URL: mariadb://${DB_USER:-ocri}:${DB_PASSWORD}@db:3306/${DB_NAME:-ocri}
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en .env (mínimo 32 caracteres)}
@@ -61,6 +66,11 @@ services:
     # estáticos de las plantillas de oficio sí se montan de solo lectura.
     volumes:
       - ./ocri-backend/uploads/templates:/app/uploads/templates:ro
+    networks:
+      - edge
+      - internal
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s
@@ -79,6 +89,8 @@ services:
     restart: unless-stopped
     environment:
       PORT: "3000"
+      TZ: America/Lima
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       HOSTNAME: "0.0.0.0"
       # URL interna del backend: el proxy (src/proxy.ts) la usa para el login
       # (POST /api/auth/login) y emitir la sesión como cookie httpOnly. En
@@ -89,6 +101,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en .env (mínimo 32 caracteres)}
     ports:
       - "${WEB_PORT:-3000}:3000"
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       backend:
         condition: service_healthy
@@ -100,3 +116,8 @@ services:
 
 volumes:
   db-data:
+
+networks:
+  edge:
+  internal:
+    internal: true

@@ -198,8 +198,8 @@ export class SeguimientoService {
 
     if (filter.pendientes === 'true') {
       // Equivalente al filtro en memoria (pendiente_completar || sin_entregables):
-      // sin_entregables → sin deliverables; pendiente_completar → con al menos
-      // un deliverable y algún entregable aún sin REGISTRAR.
+      // sin_entregables → sin deliverables; pendiente_completar → algún
+      // entregable aún sin REGISTRAR (lo que implica al menos un deliverable).
       const existingAnd = where.AND
         ? Array.isArray(where.AND)
           ? where.AND
@@ -210,19 +210,15 @@ export class SeguimientoService {
         {
           OR: [
             { deliverables: { none: {} } },
-            {
-              AND: [
-                { deliverables: { some: {} } },
-                { deliverables: { some: { status: { not: 'REGISTRADO' } } } },
-              ],
-            },
+            { deliverables: { some: { status: { not: 'REGISTRADO' } } } },
           ],
         },
       ];
     }
 
-    const { data, total } = await this.prisma.$transaction(async (tx) => {
-      const agreements = await tx.agreements.findMany({
+    const restricted = isRestrictedRole(role);
+    const [agreements, total] = await Promise.all([
+      this.prisma.agreements.findMany({
         where,
         include: {
           institutions: { select: { name: true, country: true } },
@@ -236,6 +232,7 @@ export class SeguimientoService {
             },
           },
           adendas: {
+            where: restricted ? { status: 'REGISTRADA' } : undefined,
             orderBy: { correlative: 'asc' },
             select: {
               id: true,
@@ -248,10 +245,11 @@ export class SeguimientoService {
         orderBy: { id: 'desc' },
         skip: (page - 1) * perPage,
         take: perPage,
-      });
-      const count = await tx.agreements.count({ where });
-      return { data: agreements.map((a) => this.buildRow(a)), total: count };
-    });
+      }),
+      this.prisma.agreements.count({ where }),
+    ]);
+
+    const data = agreements.map((a) => this.buildRow(a));
 
     const lastPage = Math.max(1, Math.ceil(total / perPage));
 

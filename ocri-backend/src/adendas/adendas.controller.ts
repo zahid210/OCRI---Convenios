@@ -13,7 +13,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { FLOW_ROLES } from '../auth/role-sets';
+import { FLOW_ROLES, READ_ROLES } from '../auth/role-sets';
 import { safeMulterOptions } from '../common/uploads.config';
 import type { UploadFile } from '../common/uploads.config';
 import { AdendasService } from './adendas.service';
@@ -34,6 +34,7 @@ interface AuthenticatedRequest {
 export class AdendasController {
   constructor(private readonly adendasService: AdendasService) {}
 
+  @Roles(...READ_ROLES)
   @Get('agreements/:agreementId/adendas')
   getAdendas(
     @Param('agreementId', ParseIntPipe) agreementId: number,

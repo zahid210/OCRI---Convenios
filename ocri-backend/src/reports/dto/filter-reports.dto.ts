@@ -18,6 +18,8 @@ export const REPORT_STATUSES = [
   'Vigente',
   'Por Vencer',
   'Vencido',
+  'Suspendido',
+  'Rescindido',
   'No Suscrito',
   'Sin Fecha',
 ] as const;

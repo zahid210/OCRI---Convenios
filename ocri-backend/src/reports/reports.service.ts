@@ -13,6 +13,7 @@ import {
   EXPIRATION_WARNING_DAYS,
   IN_FLIGHT_STATUSES,
   ProcessStatus,
+  utcToday,
 } from '../common/process.constants';
 import { isRestrictedRole, restrictStatusList } from '../common/visibility';
 
@@ -26,6 +27,15 @@ const TEMPORAL_STATUS_LABEL: Record<string, string> = {
 
 /** Estados previos a la suscripción del convenio. */
 const IN_FLIGHT = [...IN_FLIGHT_STATUSES];
+
+/** Estados posteriores a la suscripción del convenio. */
+const POST_SIGN_STATUSES: ProcessStatus[] = [
+  'SUSCRITO',
+  'REGISTRADO',
+  'PUBLICADO',
+  'EN_SEGUIMIENTO',
+  'SEGUIMIENTO_CONCLUIDO',
+];
 
 type AgreementWithRelations = Prisma.agreementsGetPayload<{
   include: {
@@ -48,8 +58,13 @@ function formatPct(part: number, total: number): string {
 
 function statusTone(status: string): CellTone {
   if (status === 'Vigente') return 'success';
-  if (status === 'Por Vencer') return 'warning';
-  if (status === 'Vencido' || status === 'No Suscrito') return 'danger';
+  if (status === 'Por Vencer' || status === 'Suspendido') return 'warning';
+  if (
+    status === 'Vencido' ||
+    status === 'No Suscrito' ||
+    status === 'Rescindido'
+  )
+    return 'danger';
   return 'neutral';
 }
 
@@ -82,43 +97,38 @@ export class ReportsService {
       where.process_status = { in: IN_FLIGHT };
     } else if (filter.status === 'No Suscrito') {
       where.process_status = 'NO_SUSCRITO';
+    } else if (filter.status === 'Suspendido') {
+      where.process_status = { in: POST_SIGN_STATUSES };
+      where.validity_status = 'SUSPENDIDO';
+    } else if (filter.status === 'Rescindido') {
+      where.process_status = { in: POST_SIGN_STATUSES };
+      where.validity_status = 'RESCINDIDO';
     } else if (filter.status === 'Sin Fecha') {
-      where.process_status = {
-        in: [
-          'SUSCRITO',
-          'REGISTRADO',
-          'PUBLICADO',
-          'EN_SEGUIMIENTO',
-          'SEGUIMIENTO_CONCLUIDO',
-        ],
-      };
+      where.process_status = { in: POST_SIGN_STATUSES };
+      where.validity_status = { notIn: ['SUSPENDIDO', 'RESCINDIDO'] };
       where.end_date = null;
     } else if (
       filter.status === 'Vigente' ||
       filter.status === 'Por Vencer' ||
       filter.status === 'Vencido'
     ) {
-      const now = new Date();
-      now.setHours(0, 0, 0, 0);
+      const now = utcToday();
 
-      where.process_status = {
-        in: [
-          'SUSCRITO',
-          'REGISTRADO',
-          'PUBLICADO',
-          'EN_SEGUIMIENTO',
-          'SEGUIMIENTO_CONCLUIDO',
-        ],
-      };
+      where.process_status = { in: POST_SIGN_STATUSES };
+      where.validity_status = { notIn: ['SUSPENDIDO', 'RESCINDIDO'] };
 
       // Coherente con deriveTemporalStatus/deriveStatus (clasificación por fecha):
       if (filter.status === 'Vigente') {
         const warningDate = new Date(now);
-        warningDate.setDate(warningDate.getDate() + EXPIRATION_WARNING_DAYS);
+        warningDate.setUTCDate(
+          warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS,
+        );
         where.end_date = { gt: warningDate };
       } else if (filter.status === 'Por Vencer') {
         const warningDate = new Date(now);
-        warningDate.setDate(warningDate.getDate() + EXPIRATION_WARNING_DAYS);
+        warningDate.setUTCDate(
+          warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS,
+        );
         where.end_date = { gte: now, lte: warningDate };
       } else {
         where.end_date = { lt: now };
@@ -156,6 +166,9 @@ export class ReportsService {
     if (a.process_status === 'NO_SUSCRITO') return 'No Suscrito';
 
     if (IN_FLIGHT.includes(a.process_status)) return 'En Trámite';
+
+    if (a.validity_status === 'SUSPENDIDO') return 'Suspendido';
+    if (a.validity_status === 'RESCINDIDO') return 'Rescindido';
 
     const ts = deriveTemporalStatus(a.end_date).temporal_status;
     return TEMPORAL_STATUS_LABEL[ts] ?? ts;
@@ -363,9 +376,13 @@ export class ReportsService {
     const expiring = this.computeExpiring(agreements);
     const expired = this.computeExpired(agreements);
 
-    const todayStr = formatDateEsPe(new Date().toISOString().slice(0, 10));
+    const todayStr = new Date().toLocaleDateString('es-PE', {
+      timeZone: 'America/Lima',
+    });
     const total = summary.total;
     const sinFecha = summary.por_estado['Sin Fecha'] ?? 0;
+    const suspendidos = summary.por_estado['Suspendido'] ?? 0;
+    const rescindidos = summary.por_estado['Rescindido'] ?? 0;
 
     const workbook = new SimpleWorkbook();
 
@@ -423,6 +440,18 @@ export class ReportsService {
         sinFecha,
         { value: formatPct(sinFecha, total), tone: 'right' },
         { value: 'Vigente sin fecha de término', tone: 'neutral' },
+      ],
+      [
+        { value: 'Suspendidos', tone: 'bold' },
+        suspendidos,
+        { value: formatPct(suspendidos, total), tone: 'right' },
+        { value: 'Vigencia suspendida temporalmente', tone: 'warning' },
+      ],
+      [
+        { value: 'Rescindidos', tone: 'bold' },
+        rescindidos,
+        { value: formatPct(rescindidos, total), tone: 'right' },
+        { value: 'Convenio dejado sin efecto', tone: 'danger' },
       ],
     ]);
     wsResumen.addTotalRow([

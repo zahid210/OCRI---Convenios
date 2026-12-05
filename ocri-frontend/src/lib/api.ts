@@ -23,12 +23,33 @@ function apiPath(endpoint: string): string {
  * vacíe las cookies. Si la red falla, en la siguiente petición el proxy se
  * encarga igualmente (cookie inválida → 401 + limpieza).
  */
-async function endSession(): Promise<void> {
-  try {
-    await fetch("/api/auth/logout", { method: "POST", keepalive: true });
-  } catch {
-    // Sin red no hay nada más que hacer: el proxy limpia en la próxima llamada.
+let logoutInFlight: Promise<void> | null = null;
+
+/**
+ * Cierra la sesión en el servidor deduplicando múltiples 401 simultáneos.
+ */
+async function handleUnauthorizedRedirect(): Promise<never> {
+  if (!logoutInFlight) {
+    logoutInFlight = (async () => {
+      try {
+        await fetch("/api/auth/logout", { method: "POST", keepalive: true });
+      } catch {
+        // Sin red no hay nada más que hacer: el proxy limpia en la próxima llamada.
+      }
+      if (
+        typeof window !== "undefined" &&
+        !window.location.pathname.startsWith("/login")
+      ) {
+        // Redirección dura fuera del árbol de React (interceptor de sesión expirada)
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign(`${window.location.origin}/login`);
+      }
+    })().finally(() => {
+      logoutInFlight = null;
+    });
   }
+  await logoutInFlight;
+  throw new Error("Sesión expirada. Por favor, inicie sesión nuevamente.");
 }
 
 export async function fetchApi<T>(
@@ -54,9 +75,11 @@ export async function fetchApi<T>(
       ...options,
       headers,
     });
-  } catch {
-    // TypeError de red: backend no alcanzable, CORS bloqueado o aborted.
-    // Se envuelve en un mensaje claro en lugar del genérico "Failed to fetch".
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    // TypeError de red: backend no alcanzable o CORS bloqueado.
     throw new Error(
       "No se pudo conectar con el backend. Verifique que esté activo y que NEXT_PUBLIC_API_URL apunte al puerto correcto.",
     );
@@ -65,20 +88,9 @@ export async function fetchApi<T>(
   // Intercepta tokens caducados o no autorizados (401). En el login, un 401
   // significa "credenciales inválidas" (no sesión expirada), así que ese caso
   // cae en el manejo normal de errores con el mensaje del backend.
-  const isLoginRequest = endpoint.startsWith("/auth/login");
+  const isLoginRequest = apiPath(endpoint).startsWith("/api/auth/login");
   if (response.status === 401 && !isLoginRequest) {
-    // La access_token es httpOnly: solo el servidor puede vaciarla.
-    await endSession();
-
-    if (
-      typeof window !== "undefined" &&
-      !window.location.pathname.startsWith("/login")
-    ) {
-      // Redirección dura fuera del árbol de React (interceptor de sesión expirada)
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-      window.location.assign(`${window.location.origin}/login`);
-    }
-    throw new Error("Sesión expirada. Por favor, inicie sesión nuevamente.");
+    return handleUnauthorizedRedirect();
   }
 
   // Maneja respuestas vacías (ej. 204 No Content)
@@ -97,9 +109,9 @@ export async function fetchApi<T>(
   }
 
   if (!response.ok) {
-    const errorMessage = Array.isArray(data.message)
+    const errorMessage = Array.isArray(data?.message)
       ? data.message.join(" | ")
-      : data.message || "Error al procesar la petición";
+      : data?.message || "Error al procesar la petición";
 
     throw new Error(errorMessage);
   }
@@ -130,19 +142,18 @@ export function getDocumentUrl(docId: number): string {
  * Devuelve un Blob o lanza error.
  */
 export async function fetchDocumentBlob(docId: number): Promise<Blob> {
-  const response = await fetch(getDocumentUrl(docId));
+  let response: Response;
+  try {
+    response = await fetch(getDocumentUrl(docId));
+  } catch {
+    throw new Error(
+      "Error de red al descargar el documento. Verifique su conexión.",
+    );
+  }
 
   if (!response.ok) {
     if (response.status === 401) {
-      await endSession();
-      if (
-        typeof window !== "undefined" &&
-        !window.location.pathname.startsWith("/login")
-      ) {
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.assign(`${window.location.origin}/login`);
-      }
-      throw new Error("Sesión expirada. Por favor, inicie sesión nuevamente.");
+      return handleUnauthorizedRedirect();
     }
     throw new Error(`No se pudo obtener el archivo (HTTP ${response.status}).`);
   }
@@ -182,7 +193,14 @@ export async function openDocumentPreview(docId: number): Promise<void> {
       win.location.href = url;
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } else {
-      window.open(url, "_blank", "noopener,noreferrer");
+      const fallback = window.open(url, "_blank", "noopener,noreferrer");
+      if (!fallback) {
+        URL.revokeObjectURL(url);
+        throw new Error(
+          "El navegador bloqueó la ventana emergente. Permita popups para previsualizar el documento.",
+        );
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
   } catch (err) {
     win?.close();
@@ -202,19 +220,16 @@ export async function downloadFile(
   // Descarga SOLO el archivo (nunca lo abre): los bytes se obtienen con la
   // cookie httpOnly (el proxy los convierte en `Authorization` al reenviar) y
   // se dispara la descarga con un blob local + atributo download.
-  const response = await fetch(`${API_URL}${apiPath(endpoint)}`);
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${apiPath(endpoint)}`);
+  } catch {
+    throw new Error("Error de red al descargar el archivo. Verifique su conexión.");
+  }
 
   if (!response.ok) {
     if (response.status === 401) {
-      await endSession();
-      if (
-        typeof window !== "undefined" &&
-        !window.location.pathname.startsWith("/login")
-      ) {
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.assign(`${window.location.origin}/login`);
-      }
-      throw new Error("Sesión expirada. Por favor, inicie sesión nuevamente.");
+      return handleUnauthorizedRedirect();
     }
 
     let message = "Error al exportar el archivo.";
@@ -237,7 +252,7 @@ export async function downloadFile(
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /* ============================================================================

@@ -57,7 +57,7 @@ export function buildSolicitudHtml(params: {
     type === 'PLAN_DE_TRABAJO'
       ? 'SOLICITUD DE PLAN DE TRABAJO'
       : type === 'INFORME_SEMESTRAL'
-        ? `SOLICITUD DE INFORME SEMESTRAL${period ? ` (${period})` : ''}`
+        ? `SOLICITUD DE INFORME SEMESTRAL${period ? ` (${escapeHtml(period)})` : ''}`
         : 'SOLICITUD DE INFORME FINAL';
 
   const solicitud =

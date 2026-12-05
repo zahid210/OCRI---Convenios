@@ -1,5 +1,7 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { READ_ROLES } from '../auth/role-sets';
 import { NotificationsService } from './notifications.service';
 import { AcknowledgeNotificationsDto } from './dto/acknowledge-notifications.dto';
 
@@ -12,6 +14,7 @@ interface AuthenticatedRequest {
 }
 
 @UseGuards(JwtAuthGuard)
+@Roles(...READ_ROLES)
 @Controller('notifications')
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}

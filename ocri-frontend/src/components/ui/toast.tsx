@@ -42,7 +42,7 @@ function ToastViewport() {
 
   return (
     <Toast.Portal>
-      <Toast.Viewport className="pointer-events-none fixed right-0 bottom-0 z-50 flex max-h-screen w-full flex-col gap-2 p-4 sm:max-w-sm">
+      <Toast.Viewport className="pointer-events-none fixed right-0 bottom-0 z-[110] flex max-h-screen w-full flex-col gap-2 p-4 sm:max-w-sm">
         {toasts.map((toast) => {
           const variant = (toast.type as ToastVariant) || "info"
           const { icon: Icon, rootClass } = VARIANT_STYLE[variant] || VARIANT_STYLE.info

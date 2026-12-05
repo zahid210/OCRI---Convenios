@@ -129,6 +129,13 @@ function resizePng(png: PNG, maxWidth: number): PNG {
   return out;
 }
 
+const MAX_EXPEDIENTE_SOURCE_BYTES = 100 * 1024 * 1024;
+const EXPEDIENTE_EXCLUDED_CODES = new Set([
+  'EXPEDIENTE_TECNICO',
+  'OFICIO_RESPUESTA_RECTORADO',
+  'PROPUESTA_CONVENIO_FIRMA',
+]);
+
 @Injectable()
 export class PdfMergerService {
   private readonly logger = new Logger(PdfMergerService.name);
@@ -157,7 +164,12 @@ export class PdfMergerService {
     createdAt?: Date | string | null,
   ): Promise<string> {
     const documents = await this.prisma.documents.findMany({
-      where: { agreement_id: BigInt(agreementId) },
+      where: {
+        agreement_id: BigInt(agreementId),
+        adenda_id: null,
+        deliverable_id: null,
+        OR: [{ stage: 'ETAPA_1_PROPUESTA' }, { stage: null }],
+      },
       include: {
         document_types: { select: { code: true } },
         opinion_requests: { select: { response_date: true, status: true } },
@@ -168,7 +180,9 @@ export class PdfMergerService {
       .filter(
         (d) => (d.extension ?? '').replace(/^\./, '').toLowerCase() === 'pdf',
       )
-      .filter((d) => d.document_types?.code !== 'EXPEDIENTE_TECNICO');
+      .filter(
+        (d) => !EXPEDIENTE_EXCLUDED_CODES.has(d.document_types?.code ?? ''),
+      );
 
     if (pdfDocs.length === 0) {
       throw new BadRequestException(
@@ -248,9 +262,16 @@ export class PdfMergerService {
     const mergedPdf = await PDFDocument.create();
 
     const unreadable: string[] = [];
+    let totalBytes = 0;
     for (const doc of orderedDocs) {
       try {
         const pdfBytes = await this.storage.readRel(doc.file_path);
+        totalBytes += pdfBytes.length;
+        if (totalBytes > MAX_EXPEDIENTE_SOURCE_BYTES) {
+          throw new BadRequestException(
+            'El tamaño combinado de los PDFs supera el límite de 100 MB para fusionar el expediente técnico.',
+          );
+        }
         const srcDoc = await PDFDocument.load(pdfBytes);
         const copiedPages = await mergedPdf.copyPages(
           srcDoc,
@@ -260,6 +281,9 @@ export class PdfMergerService {
           mergedPdf.addPage(page);
         }
       } catch (err) {
+        if (err instanceof BadRequestException) {
+          throw err;
+        }
         this.logger.warn(
           `No se pudo leer el PDF ${doc.file_path} (doc #${doc.id}): ${err}`,
         );
@@ -481,7 +505,7 @@ export class PdfMergerService {
     const bodyForPdf = renderListMarkersForPdf(
       sanitizeOficioHtml(bodyWithNumber),
     );
-    const fullHtml = template.replace('{{CUERPO}}', bodyForPdf);
+    const fullHtml = template.replace('{{CUERPO}}', () => bodyForPdf);
 
     // 1mm = 72/25.4 pt. Los cuatro lados de la plantilla original: 30mm izq.
     const mmToPt = (mm: number) => (mm * 72) / 25.4;

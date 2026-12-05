@@ -69,6 +69,8 @@ interface JwtClaims {
     sub?: number | string;
     email?: string;
     role?: string;
+    iss?: string;
+    aud?: string;
     exp?: number;
     nbf?: number;
 }
@@ -132,7 +134,10 @@ function verifyJwt(token: string): JwtClaims | null {
         return null;
     }
 
-    if (typeof claims.exp === "number" && claims.exp * 1000 <= Date.now()) {
+    if (typeof claims.exp !== "number" || claims.exp * 1000 <= Date.now()) {
+        return null;
+    }
+    if (claims.iss !== "ocri-api" || claims.aud !== "ocri-web") {
         return null;
     }
     // `nbf` (not-before) futuro: el token aún no es válido.
@@ -171,29 +176,58 @@ function roleAllowed(role: string | undefined, pathname: string): boolean {
     }
 
     // Viewer: solo lectura de bandejas y consultas (sin alta ni administración).
-    if (pathname === "/propuestas/create" || pathname.startsWith("/propuestas/create/")) return false;
-    if (pathname === "/dependencias" || pathname.startsWith("/dependencias/")) return false;
-    return pathname !== "/users" && !pathname.startsWith("/users/");
+    if (role === "viewer") {
+        if (pathname === "/propuestas/create" || pathname.startsWith("/propuestas/create/")) return false;
+        if (pathname === "/dependencias" || pathname.startsWith("/dependencias/")) return false;
+        return pathname !== "/users" && !pathname.startsWith("/users/");
+    }
+
+    return false;
+}
+
+function isSecureRequest(request: NextRequest): boolean {
+    if (process.env.COOKIE_SECURE === "true") return true;
+    if (request.nextUrl.protocol === "https:") return true;
+    const proto = request.headers
+        .get("x-forwarded-proto")
+        ?.split(",")[0]
+        ?.trim();
+    return proto?.toLowerCase() === "https";
 }
 
 /** Vacia las cookies de sesión en la respuesta (token inválido o caducado). */
-function clearSession(response: NextResponse): NextResponse {
-    response.cookies.set(SESSION_COOKIE, "", { path: "/", maxAge: 0 });
-    response.cookies.set(USER_COOKIE, "", { path: "/", maxAge: 0 });
+function clearSession(
+    response: NextResponse,
+    request?: NextRequest,
+): NextResponse {
+    const secure = request ? isSecureRequest(request) : false;
+    response.cookies.set(SESSION_COOKIE, "", {
+        httpOnly: true,
+        path: "/",
+        maxAge: 0,
+        sameSite: "lax",
+        secure,
+    });
+    response.cookies.set(USER_COOKIE, "", {
+        path: "/",
+        maxAge: 0,
+        sameSite: "lax",
+        secure,
+    });
     return response;
 }
 
-/**
- * Acepta peticiones del mismo origen (host del `Origin` == header `Host`) o
- * sin header `Origin` (curl, scripts). Los navegadores envían `Origin` en
- * todas las peticiones POST, incluidas las del propio origen; un sitio de
- * terceros no supera esta comprobación (CSRF de login/logout).
- *
- * Se compara el host del `Origin` contra el header `Host` ignorando el esquema:
- * detrás de un proxy TLS la petición puede llegar en HTTP interno mientras la
- * página se sirve por HTTPS, y lo que importa es dominino:puerto.
- */
+function normalizeHostHeader(value: string | null | undefined): string | null {
+    if (!value) return null;
+    return value.trim().toLowerCase().replace(/:(80|443)$/, "");
+}
+
 function sameOriginOrNoOrigin(request: NextRequest): boolean {
+    const fetchSite = request.headers.get("sec-fetch-site");
+    if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+        return false;
+    }
+
     const origin = request.headers.get("origin");
     if (!origin) return true;
     let parsed: URL;
@@ -202,7 +236,14 @@ function sameOriginOrNoOrigin(request: NextRequest): boolean {
     } catch {
         return false;
     }
-    return parsed.host === request.headers.get("host");
+    const originHost = normalizeHostHeader(parsed.host);
+    const reqHost = normalizeHostHeader(
+        process.env.TRUST_PROXY === "true"
+            ? (request.headers.get("x-forwarded-host")?.split(",")[0] ??
+                  request.headers.get("host"))
+            : request.headers.get("host"),
+    );
+    return originHost !== null && originHost === reqHost;
 }
 
 /**
@@ -282,9 +323,8 @@ async function handleLogin(request: NextRequest): Promise<NextResponse> {
         );
     }
 
-    // `secure` solo cuando la petición llega por HTTPS: en el despliegue local
-    // (HTTP puro) una cookie `secure` la descartaría el navegador.
-    const secure = request.nextUrl.protocol === "https:";
+    // `secure` cuando llega por HTTPS directo, detrás de proxy TLS o por env.
+    const secure = isSecureRequest(request);
 
     const response = NextResponse.json({ user: payload.user });
     response.cookies.set(SESSION_COOKIE, payload.access_token, {
@@ -342,7 +382,7 @@ async function handleLogout(request: NextRequest): Promise<NextResponse> {
         }
     }
 
-    return clearSession(NextResponse.json({ ok: true }));
+    return clearSession(NextResponse.json({ ok: true }), request);
 }
 
 /**
@@ -367,12 +407,22 @@ function proxyApi(
             { message: "Sesión expirada. Inicie sesión nuevamente." },
             { status: 401 },
         );
-        return clearSession(response);
+        return clearSession(response, request);
     }
 
     // Un cliente que ya trae su propio Authorization (curl, Postman, scripts)
     // no se toca.
     if (request.headers.get("authorization")) return NextResponse.next();
+
+    const isSafeMethod = ["GET", "HEAD", "OPTIONS"].includes(request.method);
+    if (!isSafeMethod) {
+        if (!sameOriginOrNoOrigin(request)) {
+            return NextResponse.json(
+                { message: "Origen de la petición no permitido." },
+                { status: 403 },
+            );
+        }
+    }
 
     const headers = new Headers(request.headers);
     headers.set("authorization", `Bearer ${token}`);
@@ -392,6 +442,12 @@ export function proxy(request: NextRequest) {
             return handleLogin(request);
         }
         if (pathname === "/api/auth/logout") {
+            if (request.method !== "POST") {
+                return NextResponse.json(
+                    { message: "Método no permitido." },
+                    { status: 405 },
+                );
+            }
             return handleLogout(request);
         }
         return proxyApi(request, token);
@@ -409,7 +465,7 @@ export function proxy(request: NextRequest) {
     // inválidas para que no vuelvan a mandarse en cada petición).
     if (isProtected && !claims) {
         const response = NextResponse.redirect(new URL("/login", request.url));
-        return token ? clearSession(response) : response;
+        return token ? clearSession(response, request) : response;
     }
 
     const home = roleHome(claims?.role);

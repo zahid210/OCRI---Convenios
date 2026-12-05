@@ -1,5 +1,9 @@
 export const FLOW_ROLES = ['admin', 'procesador'] as const;
 
+export const READ_ROLES = ['admin', 'procesador', 'viewer'] as const;
+
+export const REPORT_ROLES = ['admin', 'viewer'] as const;
+
 // El alta cubre tanto la propuesta como el registro de la institución aliada
 // (POST /api/agreements y POST /api/institutions): el formulario de alta ofrece
 // registrar una institución nueva, así que abrir solo el primero dejaría al

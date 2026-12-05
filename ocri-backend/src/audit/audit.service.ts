@@ -80,7 +80,7 @@ export class AuditService {
           actor_email: actorEmail,
           actor_role: entry.actor?.role ?? null,
           description: entry.description?.slice(0, 500) ?? null,
-          ip: entry.ip ?? null,
+          ip: entry.ip?.trim().slice(0, 45) || null,
           user_agent: entry.userAgent?.slice(0, 255) ?? null,
           changes:
             entry.changes && Object.keys(entry.changes).length > 0

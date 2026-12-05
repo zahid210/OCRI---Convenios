@@ -38,11 +38,12 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 WORKDIR /app
 
-COPY --from=build /app/.next/standalone ./
-COPY --from=build /app/.next/static ./.next/static
+COPY --chown=node:node --from=build /app/.next/standalone ./
+COPY --chown=node:node --from=build /app/.next/static ./.next/static
 # No hay assets en public/ (el favicon vive en src/app/favicon.ico), por eso no
 # se copia ningún directorio public.
 
+USER node
 EXPOSE 3000
 
 CMD ["node", "server.js"]

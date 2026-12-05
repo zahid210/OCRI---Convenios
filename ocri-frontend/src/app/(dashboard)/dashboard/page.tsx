@@ -6,6 +6,7 @@ import { canCreate } from "@/lib/auth";
 import { useUser } from "@/components/user-provider";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { getAgreementCode } from "@/lib/utils";
 import { PROCESS_STATUS_LABELS } from "@/components/agreements/process/shared";
 import { isProposal as isProposalStatus } from "@/components/agreements/process/AgreementHeader";
 import type { ProcessStatus } from "@/types/agreements";
@@ -26,21 +27,15 @@ import {
 
 interface Agreement {
   id: number;
-  resolution_number?: string;
-  tramite_code?: string;
+  resolution_number?: string | null;
+  tramite_code?: string | null;
   title?: string;
   institutions?: {
     name?: string;
     country?: string;
   };
-  /**
-   * El enum real, no `string`: el dashboard antes redefinía la fila con
-   * `process_status?: string` y por eso necesitaba castear contra
-   * `keyof typeof PROCESS_STATUS_LABELS` y un texto "En trámite" de respaldo.
-   * Con el enum, `PROCESS_STATUS_LABELS[...]` siempre resuelve y un estado
-   * desconocido es un error de tipos en vez de una etiqueta inventada.
-   */
   process_status?: ProcessStatus;
+  validity_status?: string;
   end_date?: string;
   temporal_status?: "VIGENTE" | "POR_VENCER" | "VENCIDO" | "SIN_FECHA";
   days_remaining?: number | null;
@@ -70,19 +65,25 @@ export default function DashboardPage() {
   });
   const [recentAgreements, setRecentAgreements] = useState<Agreement[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let mounted = true;
+
     async function loadDashboardData() {
       try {
+        setError(null);
         const [summaryRes, recentRes] = await Promise.all([
-          fetchApi<ReportsSummaryResponse>("/reports/summary").catch(
-            () => null,
-          ),
-          fetchApi<AgreementsResponse>("/agreements?per_page=5").catch(
-            () => null,
-          ),
+          fetchApi<ReportsSummaryResponse>("/reports/summary", {
+            signal: controller.signal,
+          }),
+          fetchApi<AgreementsResponse>("/agreements?per_page=5", {
+            signal: controller.signal,
+          }),
         ]);
 
+        if (!mounted) return;
         setStats({
           vigentes: summaryRes?.vigentes ?? 0,
           por_vencer: summaryRes?.proximos_a_vencer ?? 0,
@@ -91,17 +92,33 @@ export default function DashboardPage() {
 
         const recentData = recentRes?.data;
         setRecentAgreements(Array.isArray(recentData) ? recentData : []);
-      } catch (error) {
-        console.error("Error al cargar datos del dashboard:", error);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!mounted) return;
+        console.error("Error al cargar datos del dashboard:", err);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Ocurrió un error al cargar el resumen de convenios.",
+        );
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     }
     void loadDashboardData();
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
   }, []);
 
   return (
     <div className="space-y-6 pb-12 font-sans text-gray-700">
+      {error && (
+        <div className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
       {/* Contenedor de Métricas Estilo Institucional */}
       <div className="bg-white border border-gray-200 shadow-sm">
         <div className="px-6 py-4 border-b border-gray-200">
@@ -180,7 +197,7 @@ export default function DashboardPage() {
               <thead>
                 <tr className="bg-surface border-y border-gray-200">
                   <th className="py-3 px-4 text-sm font-medium text-gray-600">
-                    Código
+                    Convenio / Código
                   </th>
                   <th className="py-3 px-4 text-sm font-medium text-gray-600">
                     Tipo
@@ -222,31 +239,45 @@ export default function DashboardPage() {
                     );
                     const isRejected =
                       agreement.process_status === "NO_SUSCRITO";
+                    const isSuspended =
+                      agreement.validity_status === "SUSPENDIDO";
+                    const isRescinded =
+                      agreement.validity_status === "RESCINDIDO";
                     const isExpired =
                       agreement.temporal_status === "VENCIDO" ||
                       (agreement.temporal_status === undefined &&
                         agreement.end_date &&
-                        new Date(agreement.end_date) < new Date());
+                        agreement.end_date.slice(0, 10) <
+                          new Intl.DateTimeFormat("en-CA", {
+                            timeZone: "America/Lima",
+                            year: "numeric",
+                            month: "2-digit",
+                            day: "2-digit",
+                          }).format(new Date()));
                     const stateLabel = isRejected
                       ? PROCESS_STATUS_LABELS.NO_SUSCRITO
                       : isProposal
                         ? PROCESS_STATUS_LABELS[
                             agreement.process_status ?? "RECEPCIONADA"
                           ]
-                        : agreement.temporal_status === "POR_VENCER"
-                          ? "Por vencer"
-                          : isExpired
-                            ? "Vencido"
-                            : "Vigente";
-                    const stateBadge = isRejected
+                        : isRescinded
+                          ? "Rescindido"
+                          : isSuspended
+                            ? "Suspendido"
+                            : agreement.temporal_status === "POR_VENCER"
+                              ? "Por vencer"
+                              : isExpired
+                                ? "Vencido"
+                                : "Vigente";
+                    const stateBadge = isRejected || isRescinded
                       ? "bg-red-50 text-red-700 border-red-200"
-                      : isProposal
+                      : isProposal ||
+                          isSuspended ||
+                          agreement.temporal_status === "POR_VENCER"
                         ? "bg-amber-50 text-amber-800 border-amber-200"
-                        : agreement.temporal_status === "POR_VENCER"
-                          ? "bg-amber-50 text-amber-800 border-amber-200"
-                          : isExpired
-                            ? "bg-red-50 text-red-700 border-red-200"
-                            : "bg-green-50 text-green-700 border-green-200";
+                        : isExpired
+                          ? "bg-red-50 text-red-700 border-red-200"
+                          : "bg-green-50 text-green-700 border-green-200";
                     return (
                       <ClickableTableRow
                         key={agreement.id}
@@ -263,17 +294,16 @@ export default function DashboardPage() {
                         <td className="py-3 px-4 text-sm text-gray-800">
                           <span
                             className="block line-clamp-2 min-w-0"
-                            title={
-                              agreement.resolution_number ||
-                              agreement.tramite_code ||
-                              agreement.title
-                            }
+                            title={agreement.title}
                           >
-                            {agreement.resolution_number ||
-                              agreement.tramite_code ||
-                              agreement.title ||
+                            {agreement.title ||
                               `${isProposal || isRejected ? "Propuesta" : "Convenio"} #${agreement.id}`}
                           </span>
+                          {getAgreementCode(agreement) && (
+                            <span className="block text-[11px] font-mono text-primary-hover font-semibold">
+                              {getAgreementCode(agreement)}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <span

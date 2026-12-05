@@ -44,6 +44,7 @@ export interface AgreementDocument {
     document_type_id?: number | null;
     opinion_request_id?: number | null;
     deliverable_id?: number | null;
+    adenda_id?: number | null;
     created_at?: string;
     document_types?: DocumentTypeRef | null;
     opinion_requests?: {

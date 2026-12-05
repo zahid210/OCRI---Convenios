@@ -5,7 +5,6 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
-import { basename } from 'path';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService } from '../app-config/app-config.service';
@@ -14,6 +13,8 @@ import {
   REQUIRED_DOCS_TO_SEND_TO_RECTORADO,
   serializeBigInt,
   STATUS_STAGE,
+  toUtcDateOnly,
+  utcToday,
   validateTransition,
 } from '../common/process.constants';
 import {
@@ -21,6 +22,7 @@ import {
   DOC_TYPE_EXTENSIONS,
   adendaOpinionDir,
   agreementDir,
+  normalizeAgreementCode,
   normalizeUploadName,
   opinionDir,
   proposalDir,
@@ -46,6 +48,38 @@ interface ActorEventOptions {
   opinionRequestId?: bigint;
   metadata?: Record<string, unknown>;
 }
+
+/** Tipos de documento estrictamente únicos por convenio al reemplazar. */
+const SINGLETON_REPLACEABLE_DOC_TYPES = new Set([
+  'DICTAMEN',
+  'PROPUESTA_CONVENIO',
+  'INFORME_TECNICO_OCRI',
+  'CONVENIO_FIRMADO',
+  'PUBLICACION',
+  'NOTIFICACION_RECHAZO',
+]);
+
+const VIEWER_HIDDEN_EVENT_TYPES = [
+  'OPINION_SOLICITADA',
+  'OPINION_ENVIADA',
+  'OPINION_VALIDADA',
+  'OPINION_OBSERVADA',
+  'OPINION_ELIMINADA',
+  'SOLICITUD_ENVIADA',
+  'SOLICITUD_ELIMINADA',
+  'OFICIO_SOLICITUD_CORREGIDO',
+  'OFICIO_RECTORADO_REEMPLAZADO',
+  'OFICIO_ENVIADO_RECTORADO',
+  'RESPUESTA_REGISTRADA',
+  'RESPUESTA_REEMPLAZADA',
+  'RESPUESTA_CORREGIDA',
+  'EXPEDIENTE_GENERADO',
+  'EXPEDIENTE_FINALIZADO',
+  'DOCUMENTO_SUBIDO',
+  'ADENDA_INICIADA',
+  'ADENDA_OPINIONES_AGREGADAS',
+  'ADENDA_CANCELADA',
+];
 
 /**
  * Convierte una fecha de calendario `YYYY-MM-DD` elegida por el usuario en un
@@ -134,7 +168,10 @@ export class ProcessService {
     nextStatus: string,
     eventType: string,
     description: string,
-    opts: ActorEventOptions & { extraData?: Record<string, unknown> } = {},
+    opts: ActorEventOptions & {
+      extraData?: Record<string, unknown>;
+      strict?: boolean;
+    } = {},
   ) {
     const current = await tx.agreements.findUnique({
       where: { id: agreementId },
@@ -143,24 +180,40 @@ export class ProcessService {
 
     const currentStatus = current?.process_status ?? 'DESCONOCIDO';
 
-    // Reentrancia: si dos operaciones concurrentes intentan la misma
-    // transición, la segunda ya encuentra el proceso en el estado destino.
-    // Se trata como no-op en lugar de lanzar un error espurio (500).
     if (currentStatus === nextStatus) {
+      if (opts.strict) {
+        throw new ConflictException(
+          `El trámite ya se encuentra en estado ${nextStatus}.`,
+        );
+      }
       return;
     }
 
     validateTransition(currentStatus, nextStatus);
 
-    await tx.agreements.update({
-      where: { id: agreementId },
-      data: {
-        process_status: nextStatus as never,
-        stage: (STATUS_STAGE[nextStatus] ?? undefined) as never,
-        updated_at: new Date(),
-        ...(opts.extraData ?? {}),
-      },
-    });
+    const updateData = {
+      process_status: nextStatus as never,
+      stage: (STATUS_STAGE[nextStatus] ?? undefined) as never,
+      updated_at: new Date(),
+      ...(opts.extraData ?? {}),
+    };
+
+    if (typeof tx.agreements.updateMany === 'function') {
+      const updated = await tx.agreements.updateMany({
+        where: { id: agreementId, process_status: currentStatus as never },
+        data: updateData,
+      });
+      if (updated.count === 0) {
+        throw new ConflictException(
+          'El estado del trámite cambió de forma concurrente. Recargue e intente nuevamente.',
+        );
+      }
+    } else {
+      await tx.agreements.update({
+        where: { id: agreementId },
+        data: updateData,
+      });
+    }
 
     await this.logEvent(
       agreementId,
@@ -210,7 +263,7 @@ export class ProcessService {
 
     if (
       allValidated &&
-      currentStatus?.process_status !== 'OPINIONES_COMPLETAS'
+      currentStatus?.process_status === 'OPINIONES_EN_CURSO'
     ) {
       await this.applyTransition(
         tx,
@@ -242,11 +295,13 @@ export class ProcessService {
       );
     }
 
-    const notValidated = opinionRequests.filter((r) => r.status !== 'VALIDADA');
+    const notValidated = opinionRequests.filter(
+      (r) => r.status !== 'VALIDADA' || r.response_date === null,
+    );
 
     if (notValidated.length > 0) {
       throw new BadRequestException(
-        `Hay ${notValidated.length} opinión(es) sin validar. No se puede ${action}.`,
+        `Hay ${notValidated.length} opinión(es) sin validar o sin respuesta adjunta. No se puede ${action}.`,
       );
     }
 
@@ -415,6 +470,7 @@ export class ProcessService {
         title: true,
         name: true,
         tramite_code: true,
+        resolution_number: true,
         applicant_name: true,
         applicant_email: true,
         applicant_unit: true,
@@ -424,6 +480,7 @@ export class ProcessService {
         start_date: true,
         end_date: true,
         rectorate_decision: true,
+        rectorate_decision_at: true,
         notified_solicitante_at: true,
         published_at: true,
         registered_at: true,
@@ -447,23 +504,24 @@ export class ProcessService {
       throw new NotFoundException('Convenio no encontrado');
     }
 
-    // El rol restringido solo accede a convenios formalizados.
-    if (
-      isRestrictedRole(role) &&
-      !isVisibleToRestricted(agreement.process_status)
-    ) {
+    // El rol restringido solo accede a convenios formalizados, sin PII ni
+    // documentación interna de Etapa 1.
+    const restricted = isRestrictedRole(role);
+    if (restricted && !isVisibleToRestricted(agreement.process_status)) {
       throw new NotFoundException('Convenio no encontrado');
     }
 
-    const opinionRequests = await this.prisma.opinion_requests.findMany({
-      where: {
-        agreement_id: BigInt(agreementId),
-        stage: 'ETAPA_1_PROPUESTA',
-        adenda_id: null,
-      },
-      include: { dependencias: { select: { code: true, name: true } } },
-      orderBy: [{ response_date: 'asc' }, { created_at: 'asc' }],
-    });
+    const opinionRequests = restricted
+      ? []
+      : await this.prisma.opinion_requests.findMany({
+          where: {
+            agreement_id: BigInt(agreementId),
+            stage: 'ETAPA_1_PROPUESTA',
+            adenda_id: null,
+          },
+          include: { dependencias: { select: { code: true, name: true } } },
+          orderBy: [{ response_date: 'asc' }, { created_at: 'asc' }],
+        });
 
     const counts = {
       total: opinionRequests.length,
@@ -492,7 +550,15 @@ export class ProcessService {
 
     const [documents, events] = await Promise.all([
       this.prisma.documents.findMany({
-        where: { agreement_id: agreementIdBig },
+        where: {
+          agreement_id: agreementIdBig,
+          ...(restricted
+            ? {
+                OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
+                opinion_request_id: null,
+              }
+            : {}),
+        },
         include: {
           document_types: { select: { code: true, name: true } },
           opinion_requests: {
@@ -504,20 +570,40 @@ export class ProcessService {
         orderBy: { created_at: 'desc' },
       }),
       this.prisma.process_events.findMany({
-        where: { agreement_id: agreementIdBig },
+        where: {
+          agreement_id: agreementIdBig,
+          ...(restricted
+            ? {
+                OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
+                opinion_request_id: null,
+                event_type: { notIn: VIEWER_HIDDEN_EVENT_TYPES },
+              }
+            : {}),
+        },
         orderBy: { occurred_at: 'desc' },
         take: 50,
       }),
     ]);
 
+    const safeAgreement = restricted
+      ? {
+          ...agreement,
+          applicant_name: null,
+          applicant_email: null,
+          applicant_unit: null,
+          rectorate_oficio_number: null,
+          responsables: [],
+        }
+      : agreement;
+
     return serializeBigInt({
-      agreement,
+      agreement: safeAgreement,
       opinion_requests: opinionRequests,
       counts,
       all_responded:
         counts.total > 0 &&
         opinionRequests.every(
-          (r) => r.status === 'VALIDADA' || r.status === 'RESPONDIDA',
+          (r) => r.status === 'VALIDADA' && r.response_date !== null,
         ),
       due_date: dueDate,
       documents: stripDocumentFilePaths(documents),
@@ -552,32 +638,33 @@ export class ProcessService {
       );
     }
 
-    const existing = await this.prisma.opinion_requests.findMany({
-      where: {
-        agreement_id: BigInt(agreementId),
-        dependencia_id: { in: dependenciaIds.map((id) => BigInt(id)) },
-        stage: 'ETAPA_1_PROPUESTA',
-        adenda_id: null,
-      },
-    });
-
-    if (existing.length > 0) {
-      throw new BadRequestException(
-        'Ya existen solicitudes de opinión para algunas de las dependencias seleccionadas.',
-      );
-    }
-
-    const dueDate = new Date();
+    const dueDate = utcToday();
     const rawDefaultDays =
       options?.defaultDays ?? (await this.appConfig.getOpinionDefaultDays());
     // Defensa en profundidad: el DTO ya acota 1–365, pero el valor puede venir
     // de la configuración y debe quedar en un rango sano.
     const defaultDays = Math.min(Math.max(Number(rawDefaultDays) || 0, 1), 365);
-    dueDate.setDate(dueDate.getDate() + defaultDays);
+    dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
 
     const created = await this.prisma
       .$transaction(
         async (tx) => {
+          const existing = await tx.opinion_requests.findMany({
+            where: {
+              agreement_id: BigInt(agreementId),
+              dependencia_id: { in: dependenciaIds.map((id) => BigInt(id)) },
+              stage: 'ETAPA_1_PROPUESTA',
+              adenda_id: null,
+            },
+            select: { id: true },
+          });
+
+          if (existing.length > 0) {
+            throw new BadRequestException(
+              'Ya existen solicitudes de opinión para algunas de las dependencias seleccionadas.',
+            );
+          }
+
           const requests: Array<{ id: bigint }> = [];
           for (const depId of dependenciaIds) {
             const r = await tx.opinion_requests.create({
@@ -697,7 +784,7 @@ export class ProcessService {
               JSON.stringify({ sent_via: dto.sent_via ?? null }),
             ) as Record<string, unknown>,
           },
-          undefined,
+          request.stage,
           tx,
         );
 
@@ -770,7 +857,7 @@ export class ProcessService {
       });
       if (revisits >= MAX_OPINION_OBSERVATIONS) {
         throw new BadRequestException(
-          `La opinión llegó al máximo de ${MAX_OPINION_OBSERVATIONS} correcciones sin resolverse. Cancele la solicitud para concluir el trámite.`,
+          `La opinión llegó al máximo de ${MAX_OPINION_OBSERVATIONS} correcciones sin resolverse.`,
         );
       }
     }
@@ -820,13 +907,7 @@ export class ProcessService {
           where: {
             id: BigInt(opinionRequestId),
             status: {
-              in: [
-                'ENVIADA',
-                'RESPONDIDA',
-                'OBSERVADA',
-                'VALIDADA',
-                'GENERADA',
-              ],
+              in: ['ENVIADA', 'RESPONDIDA', 'OBSERVADA', 'VALIDADA'],
             },
           },
           data: {
@@ -834,8 +915,8 @@ export class ProcessService {
             response_date: dto.response_date
               ? new Date(dto.response_date)
               : isCorrection
-                ? (request.response_date ?? new Date())
-                : new Date(),
+                ? (request.response_date ?? utcToday())
+                : utcToday(),
             observations: dto.observations ?? null,
             validated_at: new Date(),
             updated_at: new Date(),
@@ -889,7 +970,7 @@ export class ProcessService {
           {
             actorUserId: userId,
             fromValue: request.status,
-            toValue: 'RESPONDIDA',
+            toValue: 'VALIDADA',
             opinionRequestId: BigInt(opinionRequestId),
           },
           request.stage,
@@ -1021,7 +1102,7 @@ export class ProcessService {
             toValue: newStatus,
             opinionRequestId: BigInt(opinionRequestId),
           },
-          undefined,
+          request.stage,
           tx,
         );
 
@@ -1036,74 +1117,6 @@ export class ProcessService {
             tx,
             request.agreement_id,
             'Todas las opiniones fueron validadas. OCRI coordina la elaboración del expediente técnico.',
-            userId,
-          );
-        }
-
-        return result;
-      },
-      { maxWait: 10000, timeout: 30000 },
-    );
-
-    return serializeBigInt(updated);
-  }
-
-  /**
-   * E1 · Cancela una opinión que no será considerada (p. ej. la dependencia
-   * no respondió o su respuesta se descarta). Permite que el flujo avance a
-   * OPINIONES_COMPLETAS si todas las solicitudes quedan VALIDADA/CANCELADA.
-   */
-  async cancelOpinionRequest(opinionRequestId: number, userId?: number) {
-    const request = await this.prisma.opinion_requests.findUnique({
-      where: { id: BigInt(opinionRequestId) },
-      include: { dependencias: { select: { name: true } } },
-    });
-
-    if (!request) {
-      throw new NotFoundException(
-        `Solicitud de opinión #${opinionRequestId} no encontrada`,
-      );
-    }
-
-    if (
-      request.status !== 'GENERADA' &&
-      request.status !== 'ENVIADA' &&
-      request.status !== 'RESPONDIDA' &&
-      request.status !== 'OBSERVADA'
-    ) {
-      throw new BadRequestException(
-        `No se puede cancelar una opinión ${request.status}.`,
-      );
-    }
-
-    const updated = await this.prisma.$transaction(
-      async (tx) => {
-        const result = await tx.opinion_requests.update({
-          where: { id: BigInt(opinionRequestId) },
-          data: { status: 'CANCELADA', updated_at: new Date() },
-        });
-
-        await this.logEvent(
-          request.agreement_id,
-          'OPINION_CANCELADA',
-          `Opinión de ${
-            request.dependencias?.name ?? 'la dependencia'
-          } cancelada por OCRI.`,
-          {
-            actorUserId: userId,
-            fromValue: request.status,
-            toValue: 'CANCELADA',
-            opinionRequestId: BigInt(opinionRequestId),
-          },
-          undefined,
-          tx,
-        );
-
-        if (request.stage !== 'ETAPA_3_SEGUIMIENTO' && !request.adenda_id) {
-          await this.advanceToOpinionesCompletas(
-            tx,
-            request.agreement_id,
-            'Todas las solicitudes de opinión quedaron resueltas (validadas o canceladas).',
             userId,
           );
         }
@@ -1150,7 +1163,7 @@ export class ProcessService {
           'SOLICITUD_ELIMINADA',
           'Solicitud de opinión eliminada antes de su envío.',
           { actorUserId: userId },
-          undefined,
+          request.stage,
           tx,
         );
 
@@ -1378,7 +1391,13 @@ export class ProcessService {
     // parte del proceso del convenio (oficios, dictamen, opiniones, expediente,
     // etc.), en el orden cronológico en que fueron incorporados al trámite.
     const documentos = await this.prisma.documents.findMany({
-      where: { agreement_id: BigInt(agreementId) },
+      where: {
+        agreement_id: BigInt(agreementId),
+        adenda_id: null,
+        deliverable_id: null,
+        OR: [{ stage: 'ETAPA_1_PROPUESTA' }, { stage: null }],
+        NOT: { document_types: { code: 'OFICIO_RESPUESTA_RECTORADO' } },
+      },
       include: {
         document_types: { select: { name: true } },
       },
@@ -1487,7 +1506,17 @@ export class ProcessService {
     // Sin oficio previo (GENERADA) es la primera emisión; en cualquier otro
     // estado se regenera el oficio existente conservando el estado de la
     // solicitud. La edición está disponible en todo momento.
+    if (request.status === 'CANCELADA') {
+      throw new BadRequestException(
+        'No se puede generar oficio para una solicitud cancelada.',
+      );
+    }
+
     const isCorrection = request.status !== 'GENERADA';
+    const nextStatus =
+      request.status === 'GENERADA' || request.status === 'OBSERVADA'
+        ? 'ENVIADA'
+        : request.status;
 
     if (!dto.bodyHtml || !dto.bodyHtml.trim()) {
       throw new BadRequestException(
@@ -1571,7 +1600,7 @@ export class ProcessService {
                   : 'Oficio de Solicitud de Opinión - ') +
                 (request.dependencias?.name ?? 'Dependencia'),
               file_path: newPath,
-              original_name: basename(filename),
+              original_name: `${normalizeOficioNumber(dto.oficio_number)}.pdf`,
               extension: 'pdf',
               document_types: docType
                 ? { connect: { id: docType.id } }
@@ -1590,7 +1619,7 @@ export class ProcessService {
           const updated = await tx.opinion_requests.update({
             where: { id: BigInt(opinionRequestId) },
             data: {
-              status: 'ENVIADA',
+              status: nextStatus,
               sent_via: dto.sent_via ?? request.sent_via ?? null,
               adesa_number: dto.adesa_number ?? request.adesa_number ?? null,
               oficio_number: dto.oficio_number ?? request.oficio_number,
@@ -1611,13 +1640,13 @@ export class ProcessService {
             {
               actorUserId: userId,
               fromValue: request.status,
-              toValue: isCorrection ? request.status : 'ENVIADA',
+              toValue: nextStatus,
               opinionRequestId: BigInt(opinionRequestId),
               metadata: {
                 sent_via: dto.sent_via ?? null,
               },
             },
-            'ETAPA_1_PROPUESTA',
+            request.stage,
             tx,
           );
 
@@ -1707,18 +1736,16 @@ export class ProcessService {
     // Sin oficio previo (GENERADA) es la primera carga; en cualquier otro estado
     // se reemplaza el oficio existente conservando el estado de la solicitud.
     // La edición está disponible en todo momento.
+    if (request.status === 'CANCELADA') {
+      throw new BadRequestException(
+        'No se puede generar oficio para una solicitud cancelada.',
+      );
+    }
+
     const isCorrection = request.status !== 'GENERADA';
 
     if (!file) {
       throw new BadRequestException('Debe adjuntar el archivo del oficio.');
-    }
-
-    // La edición del oficio está disponible en todo momento, pero no sobre una
-    // solicitud cancelada: se trata de un estado terminal.
-    if (request.status === 'CANCELADA') {
-      throw new BadRequestException(
-        'No se puede modificar el oficio de una solicitud cancelada.',
-      );
     }
 
     const agreement = request.agreements;
@@ -1827,6 +1854,11 @@ export class ProcessService {
             },
           });
 
+          const nextStatus =
+            request.status === 'GENERADA' || request.status === 'OBSERVADA'
+              ? 'ENVIADA'
+              : request.status;
+
           // Guarda por estado: la solicitud debe seguir existiendo y no estar
           // cancelada (cubre además dos cargas concurrentes sobre la misma
           // solicitud: la segunda encuentra el estado ya movido).
@@ -1836,7 +1868,7 @@ export class ProcessService {
               status: { not: 'CANCELADA' },
             },
             data: {
-              status: 'ENVIADA',
+              status: nextStatus,
               oficio_number: dto.oficio_number ?? request.oficio_number,
               adesa_number: dto.adesa_number ?? request.adesa_number ?? null,
               sent_via: dto.sent_via ?? request.sent_via,
@@ -1867,7 +1899,7 @@ export class ProcessService {
             {
               actorUserId: userId,
               fromValue: request.status,
-              toValue: isCorrection ? request.status : 'ENVIADA',
+              toValue: nextStatus,
               opinionRequestId: BigInt(opinionRequestId),
               metadata: JSON.parse(
                 JSON.stringify({
@@ -1877,7 +1909,7 @@ export class ProcessService {
                 }),
               ) as Record<string, unknown>,
             },
-            'ETAPA_1_PROPUESTA',
+            request.stage,
             tx,
           );
 
@@ -1996,7 +2028,7 @@ export class ProcessService {
               agreements: { connect: { id: BigInt(agreementId) } },
               name: 'Oficio de Respuesta a Rectorado',
               file_path: newPath,
-              original_name: basename(filename),
+              original_name: `${normalizeOficioNumber(dto.oficio_number)}.pdf`,
               extension: 'pdf',
               document_types: docType
                 ? { connect: { id: docType.id } }
@@ -2116,38 +2148,49 @@ export class ProcessService {
       { agreementId: agreement.id },
     );
 
-    const document = await this.prisma.$transaction(
-      async (tx) => {
-        const doc = await tx.documents.create({
-          data: {
-            agreements: { connect: { id: BigInt(agreementId) } },
-            name: docType.name,
-            file_path: relPath,
-            original_name: originalName,
-            extension: originalName.split('.').pop()?.slice(0, 10) ?? 'pdf',
-            document_types: { connect: { id: docType.id } },
-            direction: (dto.direction as never) ?? docType.direction,
-            stage: agreement.stage,
-            uploaded_by:
-              userId != null ? { connect: { id: BigInt(userId) } } : undefined,
-            created_at: new Date(),
-            updated_at: new Date(),
-          },
-        });
+    const document = await this.prisma
+      .$transaction(
+        async (tx) => {
+          const doc = await tx.documents.create({
+            data: {
+              agreements: { connect: { id: BigInt(agreementId) } },
+              name: docType.name,
+              file_path: relPath,
+              original_name: originalName,
+              extension: originalName.split('.').pop()?.slice(0, 10) ?? 'pdf',
+              document_types: { connect: { id: docType.id } },
+              direction: (dto.direction as never) ?? docType.direction,
+              stage: agreement.stage,
+              uploaded_by:
+                userId != null
+                  ? { connect: { id: BigInt(userId) } }
+                  : undefined,
+              created_at: new Date(),
+              updated_at: new Date(),
+            },
+          });
 
-        await this.logEvent(
-          BigInt(agreementId),
-          'DOCUMENTO_SUBIDO',
-          `Se incorporó al expediente el documento "${docType.name}".`,
-          { actorUserId: userId },
-          undefined,
-          tx,
-        );
+          await this.logEvent(
+            BigInt(agreementId),
+            'DOCUMENTO_SUBIDO',
+            `Se incorporó al expediente el documento "${docType.name}".`,
+            { actorUserId: userId },
+            agreement.stage,
+            tx,
+          );
 
-        return doc;
-      },
-      { maxWait: 10000, timeout: 30000 },
-    );
+          return doc;
+        },
+        { maxWait: 10000, timeout: 30000 },
+      )
+      .catch(async (err) => {
+        try {
+          await this.storage.removeRel(relPath);
+        } catch {
+          // best-effort cleanup
+        }
+        throw err;
+      });
 
     return serializeBigInt(stripDocumentFilePath(document));
   }
@@ -2195,6 +2238,12 @@ export class ProcessService {
       );
     }
 
+    if (doc.deliverable_id != null || doc.adenda_id != null) {
+      throw new BadRequestException(
+        'Los documentos de entregables o adendas se gestionan desde la Etapa 3.',
+      );
+    }
+
     const code = doc.document_types?.code ?? null;
     if (this.isGeneratedDocument(code)) {
       throw new BadRequestException(
@@ -2211,16 +2260,21 @@ export class ProcessService {
       );
     }
 
-    // Duplicados históricos del mismo tipo (p. ej. de cargas repetidas antes de
-    // esta corrección): se colapsan para dejar una sola copia por tipo.
-    const duplicates = await this.prisma.documents.findMany({
-      where: {
-        agreement_id: BigInt(agreementId),
-        id: { not: doc.id },
-        ...(code ? { document_types: { code } } : {}),
-      },
-      select: { id: true, file_path: true },
-    });
+    // Solo se colapsan copias previas en tipos estrictamente singleton con código
+    // conocido (p. ej. DICTAMEN o CONVENIO_FIRMADO). Cuando `code` es null o el
+    // tipo admite múltiples archivos (DOCUMENTO_DE_ORIGEN), nunca se borran
+    // otros documentos del convenio.
+    const duplicates =
+      code !== null && SINGLETON_REPLACEABLE_DOC_TYPES.has(code)
+        ? await this.prisma.documents.findMany({
+            where: {
+              agreement_id: BigInt(agreementId),
+              id: { not: doc.id },
+              document_types: { code },
+            },
+            select: { id: true, file_path: true },
+          })
+        : [];
 
     const relPath = await storeUploadedDocument(
       this.storage,
@@ -2277,7 +2331,7 @@ export class ProcessService {
                 duplicates_removed: duplicates.length,
               },
             },
-            'ETAPA_1_PROPUESTA',
+            doc.stage ?? agreement.stage,
             tx,
           );
         },
@@ -2387,11 +2441,11 @@ export class ProcessService {
               agreement_id: BigInt(agreementId),
               name: 'Expediente Técnico',
               file_path: newPath,
-              original_name: basename(filename),
+              original_name: 'expediente-tecnico.pdf',
               extension: 'pdf',
               document_type_id: docType?.id ?? null,
               direction: 'INTERNO',
-              stage: agreement.stage,
+              stage: 'ETAPA_1_PROPUESTA',
               created_at: new Date(),
               updated_at: new Date(),
             },
@@ -2402,7 +2456,7 @@ export class ProcessService {
             'EXPEDIENTE_GENERADO',
             `Expediente técnico generado automáticamente a partir de ${opinionRequests.length} opiniones de dependencias.`,
             { actorUserId: userId },
-            undefined,
+            'ETAPA_1_PROPUESTA',
             tx,
           );
 
@@ -2486,11 +2540,11 @@ export class ProcessService {
             agreement_id: BigInt(agreementId),
             name: 'Expediente Técnico',
             file_path: storePath(filename),
-            original_name: basename(filename),
+            original_name: 'expediente-tecnico.pdf',
             extension: 'pdf',
             document_type_id: docType?.id ?? null,
             direction: 'INTERNO',
-            stage: agreement.stage,
+            stage: 'ETAPA_1_PROPUESTA',
           },
         })
         .catch(async (err) => {
@@ -2578,9 +2632,19 @@ export class ProcessService {
 
   async getProcessEvents(agreementId: number, role?: string) {
     await this.assertReadableByRole(agreementId, role);
+    const restricted = isRestrictedRole(role);
 
     const events = await this.prisma.process_events.findMany({
-      where: { agreement_id: BigInt(agreementId) },
+      where: {
+        agreement_id: BigInt(agreementId),
+        ...(restricted
+          ? {
+              OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
+              opinion_request_id: null,
+              event_type: { notIn: VIEWER_HIDDEN_EVENT_TYPES },
+            }
+          : {}),
+      },
       orderBy: { occurred_at: 'asc' },
     });
 
@@ -2589,9 +2653,18 @@ export class ProcessService {
 
   async getProcessDocuments(agreementId: number, role?: string) {
     await this.assertReadableByRole(agreementId, role);
+    const restricted = isRestrictedRole(role);
 
     const documents = await this.prisma.documents.findMany({
-      where: { agreement_id: BigInt(agreementId) },
+      where: {
+        agreement_id: BigInt(agreementId),
+        ...(restricted
+          ? {
+              OR: [{ stage: null }, { stage: { not: 'ETAPA_1_PROPUESTA' } }],
+              opinion_request_id: null,
+            }
+          : {}),
+      },
       include: {
         document_types: { select: { code: true, name: true, direction: true } },
         opinion_requests: {
@@ -2660,6 +2733,7 @@ export class ProcessService {
             'Rectorado suscribió el convenio y remitió el convenio firmado a OCRI.',
             {
               actorUserId: userId,
+              strict: true,
               extraData: {
                 rectorate_decision: 'APPROVED',
                 rectorate_decision_at: now,
@@ -2688,6 +2762,7 @@ export class ProcessService {
             `Rectorado determinó no suscribir el convenio. ${options?.notificationMessage?.trim()}`.trim(),
             {
               actorUserId: userId,
+              strict: true,
               extraData: {
                 rectorate_decision: 'REJECTED',
                 rectorate_decision_at: now,
@@ -2764,6 +2839,7 @@ export class ProcessService {
           'OCRI gestionó la publicación del convenio suscrito.',
           {
             actorUserId: userId,
+            strict: true,
             extraData: { published_at: now },
           },
         );
@@ -2823,9 +2899,10 @@ export class ProcessService {
     // históricos). Todos los archivos de Etapa 1 guardados en
     // `propuestas/{año}/propuesta-{id}/` se reubican a `{año}/{código}/` y se
     // elimina la carpeta temporal de la propuesta en S3.
-    const effectiveResolution = data.resolution_number?.trim()
-      ? data.resolution_number.trim().toUpperCase()
-      : agreement.tramite_code?.trim() || '';
+    const rawCode = data.resolution_number?.trim()
+      ? data.resolution_number
+      : agreement.tramite_code || '';
+    const effectiveResolution = normalizeAgreementCode(rawCode);
 
     if (!effectiveResolution) {
       throw new BadRequestException(
@@ -2907,6 +2984,14 @@ export class ProcessService {
         for (const doc of docsInProposalDir) {
           const suffix = doc.file_path.slice(prefixWithSlash.length);
           const newPath = `${targetDir}/${suffix}`;
+          if (
+            typeof this.storage.exists === 'function' &&
+            (await this.storage.exists(newPath))
+          ) {
+            throw new ConflictException(
+              `Ya existe un archivo en el destino S3 para el código ${effectiveResolution}.`,
+            );
+          }
           await this.storage.copyRel(doc.file_path, newPath);
           movedDocs.push({ id: doc.id, oldPath: doc.file_path, newPath });
         }
@@ -2923,6 +3008,8 @@ export class ProcessService {
     }
 
     const now = new Date();
+    const initialValidity =
+      toUtcDateOnly(endDate) < utcToday() ? 'VENCIDO' : 'VIGENTE';
 
     await this.withStoredFile(
       file,
@@ -2956,12 +3043,13 @@ export class ProcessService {
           'Convenio registrado formalmente: resolución, vigencia y responsables verificados. Documentación organizada en el repositorio institucional.',
           {
             actorUserId: userId,
+            strict: true,
             extraData: {
               tramite_code: effectiveResolution,
               resolution_number: effectiveResolution,
               start_date: new Date(data.start_date),
               end_date: new Date(data.end_date),
-              validity_status: 'VIGENTE',
+              validity_status: initialValidity,
               registered_at: now,
               ...(data.observations?.trim()
                 ? { observations: data.observations.trim() }
@@ -3023,7 +3111,10 @@ export class ProcessService {
         const end = new Date(data.end_date);
         const durationYears =
           (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
-        const numSemestrales = Math.max(0, Math.round(durationYears * 2));
+        const numSemestrales = Math.min(
+          Math.max(0, Math.round(durationYears * 2)),
+          40,
+        );
 
         // 1. Plan de Trabajo (obligatorio al inicio)
         await tx.deliverables.create({
@@ -3086,18 +3177,9 @@ export class ProcessService {
       throw error;
     });
 
-    // Tras el commit exitoso, eliminar los archivos originales y purgar todo el
-    // prefijo `propuestas/{año}/propuesta-{id}/` para que la carpeta desaparezca de S3.
+    // Tras el commit exitoso, purgar todo el prefijo `propuestas/{año}/propuesta-{id}/`
+    // (o eliminar cada objeto individualmente si el storer no implementa removePrefix).
     if (shouldRelocateProposal) {
-      for (const moved of movedDocs) {
-        try {
-          await this.storage.removeRel(moved.oldPath);
-        } catch (err) {
-          this.logger?.warn?.(
-            `No se pudo eliminar el objeto antiguo ${moved.oldPath}: ${err}`,
-          );
-        }
-      }
       if (typeof this.storage.removePrefix === 'function') {
         try {
           await this.storage.removePrefix(oldProposalDir);
@@ -3105,6 +3187,16 @@ export class ProcessService {
           this.logger?.warn?.(
             `No se pudo purgar la carpeta de propuesta ${oldProposalDir}: ${err}`,
           );
+        }
+      } else {
+        for (const moved of movedDocs) {
+          try {
+            await this.storage.removeRel(moved.oldPath);
+          } catch (err) {
+            this.logger?.warn?.(
+              `No se pudo eliminar el objeto antiguo ${moved.oldPath}: ${err}`,
+            );
+          }
         }
       }
     }
@@ -3114,7 +3206,7 @@ export class ProcessService {
       tramite_code: effectiveResolution,
       resolution_number: effectiveResolution,
       process_status: 'REGISTRADO',
-      validity_status: 'VIGENTE',
+      validity_status: initialValidity,
       registered_at: now.toISOString(),
     });
   }

@@ -5,6 +5,7 @@ import { useState, useEffect, Fragment, type SyntheticEvent } from "react";
 import Link from "next/link";
 import { SeguimientoRow, PaginatedResponse } from "@/types/agreements";
 import { fetcher } from "@/lib/api";
+import { formatDateUtc, getAgreementCode } from "@/lib/utils";
 import {
   Search,
   Loader2,
@@ -238,9 +239,9 @@ export default function SeguimientoPage() {
                               <div className="font-medium text-gray-800 text-sm line-clamp-2 pr-2">
                                 {row.titulo}
                               </div>
-                              {row.tramite_code && (
+                              {getAgreementCode(row) && (
                                 <div className="text-[11px] font-mono text-primary-hover font-semibold">
-                                  {row.tramite_code}
+                                  {getAgreementCode(row)}
                                 </div>
                               )}
                             </div>
@@ -351,12 +352,12 @@ export default function SeguimientoPage() {
                                     </span>
                                     {d.submitted_at && (
                                       <span className="px-2 py-0.5 border bg-purple-50 text-purple-700 border-purple-200 text-[11px]">
-                                        Recibido: {d.submitted_at}
+                                        Recibido: {formatDateUtc(d.submitted_at)}
                                       </span>
                                     )}
                                     {d.registered_at && (
                                       <span className="px-2 py-0.5 border bg-green-50 text-green-700 border-green-200 text-[11px]">
-                                        Registrado: {d.registered_at}
+                                        Registrado: {formatDateUtc(d.registered_at)}
                                       </span>
                                     )}
                                   </div>

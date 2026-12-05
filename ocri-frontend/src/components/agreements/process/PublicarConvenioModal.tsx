@@ -53,8 +53,8 @@ export default function PublicarConvenioModal({
     >
       <div className="p-6 space-y-4">
         <p className="text-sm text-gray-600">
-          ¿Marcar este convenio como publicado? El flujo continuará con el
-          registro formal.
+          ¿Marcar este convenio como publicado? Quedará listo para iniciar la
+          etapa de seguimiento.
         </p>
         <div>
           <label className="block text-xs font-semibold uppercase text-gray-500 mb-1">

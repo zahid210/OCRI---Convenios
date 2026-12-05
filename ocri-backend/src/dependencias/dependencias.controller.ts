@@ -40,8 +40,7 @@ export class DependenciasController {
     return this.dependenciasService.create(dto, req.user);
   }
 
-  // Lectura de catálogo: abierta a cualquier usuario autenticado (B8-3). Las
-  // mutaciones exigen rol de flujo (admin o procesador).
+  @Roles(...FLOW_ROLES)
   @Get()
   findAll(@Query() filters: FilterDependenciasDto) {
     return this.dependenciasService.findAll({
@@ -49,6 +48,7 @@ export class DependenciasController {
     });
   }
 
+  @Roles(...FLOW_ROLES)
   @Get('default-opinions')
   getDefaultOpinionTargets() {
     return this.dependenciasService.getDefaultOpinionTargets();
@@ -60,6 +60,7 @@ export class DependenciasController {
     return this.dependenciasService.seed(req.user);
   }
 
+  @Roles(...FLOW_ROLES)
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.dependenciasService.findOne(id);

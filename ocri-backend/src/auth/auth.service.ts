@@ -20,6 +20,8 @@ export interface LoginContext {
 /** Ventana y tope de intentos fallidos de inicio de sesión por IP/correo. */
 const LOGIN_RATE_WINDOW_MS = 60_000;
 const LOGIN_MAX_FAILED_ATTEMPTS = 10;
+const LOGIN_EMAIL_MAX_FAILED_ATTEMPTS = 20;
+const MAX_RATE_ENTRIES = 5000;
 
 @Injectable()
 export class AuthService {
@@ -31,7 +33,23 @@ export class AuthService {
     private readonly audit: AuditService,
   ) {}
 
-  private checkRateLimit(key: string): void {
+  private pruneExpired(now: number): void {
+    for (const [k, list] of this.failedAttempts.entries()) {
+      const fresh = list.filter((ts) => now - ts < LOGIN_RATE_WINDOW_MS);
+      if (fresh.length === 0) {
+        this.failedAttempts.delete(k);
+      } else if (fresh.length !== list.length) {
+        this.failedAttempts.set(k, fresh);
+      }
+    }
+    while (this.failedAttempts.size >= MAX_RATE_ENTRIES) {
+      const oldestIter = this.failedAttempts.keys().next();
+      if (oldestIter.done) break;
+      this.failedAttempts.delete(oldestIter.value);
+    }
+  }
+
+  private checkRateLimit(key: string, maxAttempts: number): void {
     const now = Date.now();
     const recent = (this.failedAttempts.get(key) ?? []).filter(
       (ts) => now - ts < LOGIN_RATE_WINDOW_MS,
@@ -41,7 +59,7 @@ export class AuthService {
     } else {
       this.failedAttempts.set(key, recent);
     }
-    if (recent.length >= LOGIN_MAX_FAILED_ATTEMPTS) {
+    if (recent.length >= maxAttempts) {
       throw new HttpException(
         'Demasiados intentos de inicio de sesión. Intente nuevamente en un minuto.',
         HttpStatus.TOO_MANY_REQUESTS,
@@ -51,10 +69,14 @@ export class AuthService {
 
   private recordFailedAttempt(key: string): void {
     const now = Date.now();
+    if (this.failedAttempts.size >= MAX_RATE_ENTRIES) {
+      this.pruneExpired(now);
+    }
     const recent = (this.failedAttempts.get(key) ?? []).filter(
       (ts) => now - ts < LOGIN_RATE_WINDOW_MS,
     );
     recent.push(now);
+    this.failedAttempts.delete(key);
     this.failedAttempts.set(key, recent);
   }
 
@@ -95,12 +117,15 @@ export class AuthService {
 
   async login(loginDto: LoginDto, context: LoginContext = {}) {
     const email = AuthService.normalizeEmail(loginDto.email);
-    const rateKey = `${context.ip ?? 'unknown'}:${email}`;
-    this.checkRateLimit(rateKey);
+    const ipKey = `ip:${context.ip ?? 'unknown'}:${email}`;
+    const emailKey = `email:${email}`;
+    this.checkRateLimit(ipKey, LOGIN_MAX_FAILED_ATTEMPTS);
+    this.checkRateLimit(emailKey, LOGIN_EMAIL_MAX_FAILED_ATTEMPTS);
 
     try {
       const user = await this.validateUser(email, loginDto.password);
-      this.failedAttempts.delete(rateKey);
+      this.failedAttempts.delete(ipKey);
+      this.failedAttempts.delete(emailKey);
 
       const payload = {
         sub: Number(user.id),
@@ -131,7 +156,8 @@ export class AuthService {
         },
       };
     } catch (err) {
-      this.recordFailedAttempt(rateKey);
+      this.recordFailedAttempt(ipKey);
+      this.recordFailedAttempt(emailKey);
       // Registra también los intentos fallidos para detectar fuerza bruta o
       // abuso del endpoint (sin revelar si el correo existe o no).
       await this.audit.record({

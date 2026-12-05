@@ -3,6 +3,7 @@ dist
 coverage
 uploads/*
 !uploads/templates
+.env*
 !.env.example
 .git
 *.md

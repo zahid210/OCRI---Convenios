@@ -101,7 +101,7 @@ export class UsersService {
         total,
         page,
         per_page: perPage,
-        last_page: Math.ceil(total / perPage),
+        last_page: Math.max(1, Math.ceil(total / perPage)),
       },
     };
   }

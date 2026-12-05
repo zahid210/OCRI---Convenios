@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   CopyObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   HeadObjectCommand,
   HeadBucketCommand,
   ListObjectsV2Command,
@@ -165,31 +166,23 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
-   * Sube el archivo en `dir`/desambiguando el nombre con un contador si ya
-   * existe (`dictamen.pdf`, `dictamen(1).pdf`, ...), igual que se hacía contra
-   * el disco con `existsSync`, y devuelve la ruta relativa definitiva.
-   *
-   * Si se indican `ignorePaths` (rutas que están siendo reemplazadas en la
-   * misma operación), permite reutilizar directamente ese nombre sin agregar
-   * sufijos `(1)`, conservando intacto el nombre original o generado.
+   * Sube el archivo en `dir` desambiguando el nombre con un contador si ya
+   * existe (`dictamen.pdf`, `dictamen(1).pdf`, ...) y devuelve la ruta relativa
+   * definitiva. Nunca sobrescribe un objeto existente antes del commit en BD.
    */
   async putUnique(
     dir: string,
     filename: string,
     body: Buffer,
-    ignorePaths?: Iterable<string | null | undefined>,
+    _ignorePaths?: Iterable<string | null | undefined>,
   ): Promise<string> {
+    void _ignorePaths;
     const dot = filename.lastIndexOf('.');
     const stem = dot > 0 ? filename.slice(0, dot) : filename;
     const ext = dot > 0 ? filename.slice(dot) : '';
     const base = dir ? `${dir}/${filename}` : filename;
-    const ignored = new Set(
-      ignorePaths
-        ? [...ignorePaths].filter((p): p is string => Boolean(p))
-        : [],
-    );
 
-    if (ignored.has(base) || !(await this.exists(base))) {
+    if (!(await this.exists(base))) {
       await this.put(base, body);
       return base;
     }
@@ -198,7 +191,7 @@ export class StorageService implements OnModuleInit {
       const candidate = dir
         ? `${dir}/${stem}(${counter})${ext}`
         : `${stem}(${counter})${ext}`;
-      if (!ignored.has(candidate) && (await this.exists(candidate))) continue;
+      if (await this.exists(candidate)) continue;
       await this.put(candidate, body);
       return candidate;
     }
@@ -217,7 +210,12 @@ export class StorageService implements OnModuleInit {
     const srcKey = this.keyFor(sourceRelPath);
     const encodedSrc = srcKey
       .split('/')
-      .map((seg) => encodeURIComponent(seg))
+      .map((seg) =>
+        encodeURIComponent(seg).replace(
+          /[!'()*]/g,
+          (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+        ),
+      )
       .join('/');
     await this.s3().send(
       new CopyObjectCommand({
@@ -271,6 +269,9 @@ export class StorageService implements OnModuleInit {
   async removePrefix(relDir: string): Promise<void> {
     const c = this.cfg();
     const cleanDir = relDir.split('/').filter(Boolean).join('/');
+    if (!cleanDir) {
+      throw new Error('removePrefix requiere un subdirectorio no vacío.');
+    }
     const fullPrefix = `${this.keyFor(cleanDir)}/`;
     let continuationToken: string | undefined;
 
@@ -282,14 +283,26 @@ export class StorageService implements OnModuleInit {
           ContinuationToken: continuationToken,
         }),
       );
-      for (const obj of resp.Contents ?? []) {
-        if (!obj.Key) continue;
-        await this.s3().send(
-          new DeleteObjectCommand({
+      const keys = (resp.Contents ?? [])
+        .map((obj) => obj.Key)
+        .filter((k): k is string => Boolean(k));
+      for (let i = 0; i < keys.length; i += 1000) {
+        const batch = keys.slice(i, i + 1000);
+        const delResp = (await this.s3().send(
+          new DeleteObjectsCommand({
             Bucket: c.bucket,
-            Key: obj.Key,
+            Delete: {
+              Objects: batch.map((Key) => ({ Key })),
+              Quiet: true,
+            },
           }),
-        );
+        )) as
+          { Errors?: Array<{ Key?: string; Message?: string }> } | undefined;
+        if (delResp?.Errors?.length) {
+          this.logger.warn(
+            `removePrefix("${cleanDir}") tuvo ${delResp.Errors.length} error(es) parciales al eliminar objetos.`,
+          );
+        }
       }
       continuationToken = resp.IsTruncated
         ? resp.NextContinuationToken

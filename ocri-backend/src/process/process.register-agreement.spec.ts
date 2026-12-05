@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService } from '../app-config/app-config.service';
 import { PdfMergerService } from '../common/pdf-merger.service';
 import { StorageService } from '../common/storage/storage.service';
+import { currentLimaYear } from '../common/uploads.config';
 
 describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3', () => {
   let service: ProcessService;
@@ -163,13 +164,8 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     expect(agreementUpdateCalls[0][0].data.tramite_code).toBe('007-2026');
     expect(agreementUpdateCalls[0][0].data.resolution_number).toBe('007-2026');
 
-    // 4. Elimina los archivos viejos y purga la carpeta completa de la propuesta
-    expect(removeRel).toHaveBeenCalledWith(
-      'propuestas/2026/propuesta-42/dictamen.pdf',
-    );
-    expect(removeRel).toHaveBeenCalledWith(
-      'propuestas/2026/propuesta-42/opiniones/OAJ/oficio.pdf',
-    );
+    // 4. Purga la carpeta completa de la propuesta en S3 mediante removePrefix
+    //    (evita doble borrado cuando removePrefix está disponible)
     expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/propuesta-42');
   });
 
@@ -200,5 +196,46 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     );
     // Nunca borra la carpeta original de la propuesta
     expect(removePrefix).not.toHaveBeenCalled();
+  });
+
+  it('normaliza código sin año (ej. 001 -> 001-añoActual) en BD y carpeta S3', async () => {
+    const year = currentLimaYear();
+    const expectedCode = `001-${year}`;
+
+    const result = await service.registerAgreement(
+      42,
+      {
+        resolution_number: '001',
+        start_date: '2026-06-01',
+        end_date: '2027-06-01',
+        responsables: [{ name: 'Juan Pérez', side: 'UNCP' }],
+      },
+      signedFile,
+      1,
+    );
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        tramite_code: expectedCode,
+        resolution_number: expectedCode,
+        process_status: 'REGISTRADO',
+      }),
+    );
+    expect(copyRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/dictamen.pdf',
+      `${year}/${expectedCode}/dictamen.pdf`,
+    );
+    expect(putUnique).toHaveBeenCalledWith(
+      `${year}/${expectedCode}`,
+      'convenio-firmado.pdf',
+      signedFile.buffer,
+    );
+    const agreementUpdateCalls = agreementUpdate.mock.calls as Array<
+      [{ data: { tramite_code?: string; resolution_number?: string } }]
+    >;
+    expect(agreementUpdateCalls[0][0].data.tramite_code).toBe(expectedCode);
+    expect(agreementUpdateCalls[0][0].data.resolution_number).toBe(
+      expectedCode,
+    );
   });
 });

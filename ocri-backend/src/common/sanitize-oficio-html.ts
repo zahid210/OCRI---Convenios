@@ -129,7 +129,7 @@ const STYLE_DANGEROUS =
 const DATA_IMAGE_RE =
   /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]*$/i;
 
-const SAFE_HREF_RE = /^(?:#|mailto:|[a-z][a-z0-9+.-]*:$)/i;
+const SAFE_HREF_RE = /^(?:#|mailto:)/i;
 
 function sanitizeStyle(style: string): string {
   // Un backslash o un comentario permiten recomponer `url(...)` a partir de

@@ -1,3 +1,4 @@
+import { getAgreementCode } from '@/lib/utils';
 import type {
     Agreement,
     ProcessStatus,
@@ -47,6 +48,7 @@ export type HeaderAgreement = Pick<
     'id' | 'title' | 'process_status'
 > & {
     tramite_code?: string | null;
+    resolution_number?: string | null;
     validity_status?: ValidityStatus;
 };
 
@@ -71,6 +73,7 @@ export default function AgreementHeader({
     fallbackCode?: string | number;
 }) {
     const proposal = isProposal(agreement.process_status);
+    const code = getAgreementCode(agreement);
 
     return (
         <div className="bg-white border border-gray-200 p-6 shadow-sm space-y-4">
@@ -90,12 +93,10 @@ export default function AgreementHeader({
                         <span className="line-clamp-2">{agreement.title}</span>
                     </h1>
                     <p className="text-xs text-gray-500 flex items-center gap-2 flex-wrap">
-                        {agreement.tramite_code ? (
+                        {code ? (
                             <>
                                 Código:{' '}
-                                <span className="font-medium">
-                                    {agreement.tramite_code}
-                                </span>
+                                <span className="font-medium">{code}</span>
                                 {' · '}
                             </>
                         ) : (

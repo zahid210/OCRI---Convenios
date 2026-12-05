@@ -5,6 +5,8 @@ import {
   EXPIRATION_WARNING_DAYS,
   ProcessStatus,
   serializeBigInt,
+  toUtcDateOnly,
+  utcToday,
 } from '../common/process.constants';
 import { isRestrictedRole, restrictStatusList } from '../common/visibility';
 
@@ -26,16 +28,13 @@ export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private startOfToday(): Date {
-    const now = new Date();
-    now.setHours(0, 0, 0, 0);
-    return now;
+    return utcToday();
   }
 
   private daysFromToday(date: Date): number {
     const now = this.startOfToday();
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return Math.ceil((d.getTime() - now.getTime()) / 86400000);
+    const d = toUtcDateOnly(date);
+    return Math.round((d.getTime() - now.getTime()) / 86400000);
   }
 
   private expedienteOf(a: {
@@ -192,8 +191,7 @@ export class NotificationsService {
 
     await this.persistAcknowledgedKeys(userId, keys);
 
-    const { total } = await this.findAll(userId, role);
-    return { pending: total };
+    return { pending: 0 };
   }
 
   /**
@@ -241,8 +239,12 @@ export class NotificationsService {
 
     await this.persistAcknowledgedKeys(userId, normalized);
 
-    const { total } = await this.findAll(userId, role);
-    return { pending: total };
+    const [allKeys, acknowledged] = await Promise.all([
+      this.collectAllKeys(role),
+      this.loadAcknowledgedKeys(userId),
+    ]);
+    const pending = allKeys.filter((k) => !acknowledged.has(k)).length;
+    return { pending };
   }
 
   /**
@@ -320,11 +322,11 @@ export class NotificationsService {
   private queryExpiring(restricted = false) {
     const now = this.startOfToday();
     const warningDate = new Date(now);
-    warningDate.setDate(warningDate.getDate() + EXPIRATION_WARNING_DAYS);
+    warningDate.setUTCDate(warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS);
     return this.prisma.agreements.findMany({
       where: {
         ...this.restrictedStatusWhere(restricted),
-        validity_status: { in: ['VIGENTE', 'SUSPENDIDO'] },
+        validity_status: 'VIGENTE',
         end_date: { gte: now, lte: warningDate },
       },
       select: {
@@ -346,7 +348,7 @@ export class NotificationsService {
         OR: [
           { validity_status: 'VENCIDO' },
           {
-            validity_status: { in: ['VIGENTE', 'SUSPENDIDO'] },
+            validity_status: 'VIGENTE',
             end_date: { lt: now },
           },
         ],
@@ -373,10 +375,13 @@ export class NotificationsService {
     const statuses = restricted
       ? (restrictStatusList({ in: inFlight }) as ProcessStatus[])
       : inFlight;
+    if (statuses.length === 0) return [];
     return this.prisma.agreements.findMany({
       where: {
         process_status: { in: statuses },
-        opinion_requests: { some: {} },
+        opinion_requests: {
+          some: { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
+        },
       },
       select: {
         id: true,
@@ -384,6 +389,7 @@ export class NotificationsService {
         title: true,
         resolution_number: true,
         opinion_requests: {
+          where: { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
           select: {
             status: true,
             due_at: true,

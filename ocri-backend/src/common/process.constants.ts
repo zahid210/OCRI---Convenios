@@ -135,19 +135,41 @@ export function serializeBigInt<T>(obj: T): T {
 // Semáforo de convenios: estado temporal derivado de fechas de vigencia
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * Medianoche UTC correspondiente al día calendario actual en Perú
+ * (`America/Lima`, UTC-5). Evita vencer convenios 5 horas antes y compara 1:1
+ * contra columnas `@db.Date`.
+ */
+export function utcToday(): Date {
+  const limaDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const [y, m, d] = limaDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+/** Normaliza una fecha (@db.Date o ISO) a medianoche UTC. */
+export function toUtcDateOnly(date: Date | string): Date {
+  const d = new Date(date);
+  return new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+  );
+}
+
 export function deriveTemporalStatus(endDate?: Date | null): {
   temporal_status: 'VIGENTE' | 'POR_VENCER' | 'VENCIDO' | 'SIN_FECHA';
   days_remaining: number | null;
 } {
   if (!endDate) return { temporal_status: 'SIN_FECHA', days_remaining: null };
 
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  const end = new Date(endDate);
-  end.setHours(0, 0, 0, 0);
+  const todayUtc = utcToday();
+  const endUtc = toUtcDateOnly(endDate);
 
-  const daysRemaining = Math.ceil(
-    (end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24),
+  const daysRemaining = Math.round(
+    (endUtc.getTime() - todayUtc.getTime()) / (1000 * 60 * 60 * 24),
   );
 
   if (daysRemaining < 0) {

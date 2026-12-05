@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Agreement, PaginatedResponse } from "@/types/agreements";
 import { fetcher } from "@/lib/api";
+import { getAgreementCode } from "@/lib/utils";
 import { Search, Eye, FileText, Loader2 } from "lucide-react";
 import { ClickableTableRow } from "@/components/ui/clickable-table-row";
 import { PagePagination } from "@/components/ui/page-pagination";
@@ -90,9 +91,11 @@ export default function RegistroPage() {
 
   const handleSearchSubmit = (e: SyntheticEvent) => {
     e.preventDefault();
+    const trimmed = search.trim();
+    if (trimmed === activeSearch && page === 1) return;
     setLoading(true);
     setPage(1);
-    setActiveSearch(search.trim());
+    setActiveSearch(trimmed);
   };
 
   const rows = data?.data ?? [];
@@ -122,7 +125,7 @@ export default function RegistroPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Nombre, expediente, institución o país..."
+              placeholder="Título, código, institución o país..."
               className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-gray-300 focus:outline-none focus:border-gold text-gray-800 placeholder-gray-400"
             />
           </div>
@@ -204,9 +207,9 @@ export default function RegistroPage() {
                             <div className="font-medium text-gray-800 text-sm line-clamp-2 pr-2">
                               {agreement.title || `Convenio #${agreement.id}`}
                             </div>
-                            {agreement.tramite_code && (
+                            {getAgreementCode(agreement) && (
                               <div className="text-[11px] font-mono text-primary-hover font-semibold">
-                                {agreement.tramite_code}
+                                {getAgreementCode(agreement)}
                               </div>
                             )}
                           </div>

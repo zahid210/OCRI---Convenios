@@ -40,11 +40,8 @@ describe('SeguimientoService.findAll (paginación en SQL)', () => {
       return Promise.resolve(1);
     });
 
-    const tx = { agreements: { findMany, count } };
     const prisma = {
-      $transaction: jest.fn(
-        (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
-      ),
+      agreements: { findMany, count },
     };
 
     const module = await Test.createTestingModule({
@@ -75,12 +72,9 @@ describe('SeguimientoService.findAll (paginación en SQL)', () => {
     expect(and).toHaveLength(1);
     // rama sin_entregables: sin deliverables
     expect(or[0]).toEqual({ deliverables: { none: {} } });
-    // rama pendiente_completar: al menos uno y algún entregable sin REGISTRAR
+    // rama pendiente_completar: algún entregable sin REGISTRAR
     expect(or[1]).toEqual({
-      AND: [
-        { deliverables: { some: {} } },
-        { deliverables: { some: { status: { not: 'REGISTRADO' } } } },
-      ],
+      deliverables: { some: { status: { not: 'REGISTRADO' } } },
     });
     // el count usa el MISMO where filtrado
     expect(countWhere).toEqual(findWhere);

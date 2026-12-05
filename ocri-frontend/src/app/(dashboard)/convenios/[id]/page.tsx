@@ -56,6 +56,7 @@ export default function ConvenioDetailPage({
 
     const loadData = useCallback(async () => {
         try {
+            setError(null);
             const data = (await getProcessStatus(agreementId)) as ProcessStatusResponse;
             setStatus(data as unknown as ProcessDetail);
 
@@ -73,6 +74,10 @@ export default function ConvenioDetailPage({
                 setDeliverables(list as Deliverable[]);
                 setAdendas(adendaList as Adenda[]);
                 hasLoadedDeliverablesRef.current = true;
+            } else {
+                setDeliverables([]);
+                setAdendas([]);
+                hasLoadedDeliverablesRef.current = false;
             }
         } catch (err: unknown) {
             const message =
@@ -86,7 +91,11 @@ export default function ConvenioDetailPage({
 
     useEffect(() => {
         if (!hasValidId) return;
+        hasLoadedDeliverablesRef.current = false;
         const t = setTimeout(() => {
+            setDeliverables([]);
+            setAdendas([]);
+            setIsLoading(true);
             void loadData();
         }, 0);
         return () => clearTimeout(t);

@@ -173,6 +173,33 @@ describe('ProcessService · replaceProcessDocument', () => {
     ).rejects.toThrow('db caída');
     expect(removeRel).toHaveBeenCalledWith('2026/999-2026/nuevo.pdf');
   });
+
+  it('no borra otros documentos cuando document_types es null', async () => {
+    prisma.documents.findFirst.mockResolvedValueOnce({
+      ...target,
+      document_types: null,
+    });
+
+    await service.replaceProcessDocument(1, 7, file, {});
+
+    expect(prisma.documents.findMany).not.toHaveBeenCalled();
+    expect(tx.documents.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('no borra otros DOCUMENTO_DE_ORIGEN al reemplazar uno', async () => {
+    prisma.documents.findFirst.mockResolvedValueOnce({
+      ...target,
+      document_types: {
+        code: 'DOCUMENTO_DE_ORIGEN',
+        name: 'Documento de Origen',
+      },
+    });
+
+    await service.replaceProcessDocument(1, 7, file, {});
+
+    expect(prisma.documents.findMany).not.toHaveBeenCalled();
+    expect(tx.documents.deleteMany).not.toHaveBeenCalled();
+  });
 });
 
 describe('ProcessService · uploadProcessDocument (idempotencia por tipo)', () => {

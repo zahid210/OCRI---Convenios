@@ -6,7 +6,11 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProcessStatus, serializeBigInt } from '../common/process.constants';
-import { isRestrictedRole, restrictStatusList } from '../common/visibility';
+import {
+  isRestrictedRole,
+  redactAgreementForViewer,
+  restrictStatusList,
+} from '../common/visibility';
 import { AuditActor, AuditService } from '../audit/audit.service';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { FilterInstitutionsDto } from './dto/filter-institutions.dto';
@@ -200,7 +204,7 @@ export class InstitutionsService {
       meta: {
         total,
         page: Number(page),
-        last_page: Math.ceil(total / take),
+        last_page: Math.max(1, Math.ceil(total / take)),
       },
     });
   }
@@ -319,6 +323,15 @@ export class InstitutionsService {
 
     if (!institution) {
       throw new NotFoundException(`Institución con ID ${id} no encontrada.`);
+    }
+
+    if (restricted) {
+      return serializeBigInt({
+        ...institution,
+        agreements: institution.agreements.map((a) =>
+          redactAgreementForViewer(a),
+        ),
+      });
     }
 
     return serializeBigInt(institution);

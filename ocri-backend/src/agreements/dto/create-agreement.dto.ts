@@ -2,10 +2,11 @@ import {
   IsNotEmpty,
   IsString,
   IsOptional,
-  IsNumber,
+  IsInt,
   IsDateString,
   IsEmail,
   MaxLength,
+  Min,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 
@@ -69,12 +70,14 @@ export class CreateAgreementDto {
     message: 'La institución contraparte de la propuesta es obligatoria',
   })
   @Transform(({ value }: { value: unknown }) => Number(value))
-  @IsNumber({}, { message: 'institution_id debe ser un número' })
+  @IsInt({ message: 'institution_id debe ser un número entero' })
+  @Min(1, { message: 'institution_id debe ser mayor o igual a 1' })
   institution_id: number;
 
   @IsNotEmpty({ message: 'El tipo de convenio es obligatorio' })
   @Transform(({ value }: { value: unknown }) => Number(value))
-  @IsNumber({}, { message: 'agreement_type_id debe ser un número' })
+  @IsInt({ message: 'agreement_type_id debe ser un número entero' })
+  @Min(1, { message: 'agreement_type_id debe ser mayor o igual a 1' })
   agreement_type_id: number;
 
   @IsOptional()

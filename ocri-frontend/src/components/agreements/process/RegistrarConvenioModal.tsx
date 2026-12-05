@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown, FileCheck, Loader2, Plus, Trash2 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { DateInput } from "@/components/ui/date-input";
+import { currentLimaYear, normalizeAgreementCode } from "@/lib/utils";
 import { FilePicker, ModalShell } from "./shared";
 
 interface ResponsableRow {
@@ -56,9 +57,11 @@ export default function RegistrarConvenioModal({
   ]);
   const [isRegistering, setIsRegistering] = useState(false);
 
+  const limaYear = currentLimaYear();
+  const normalizedCode = normalizeAgreementCode(resolutionNumber, limaYear);
   const validResponsables = responsables.filter((r) => r.name.trim());
   const canSubmit = Boolean(
-    resolutionNumber.trim() &&
+    normalizedCode &&
       startDate &&
       endDate &&
       file &&
@@ -75,7 +78,7 @@ export default function RegistrarConvenioModal({
   };
 
   const handleSubmit = async () => {
-    if (!resolutionNumber.trim()) {
+    if (!normalizedCode) {
       toast.error("El código del convenio es obligatorio.");
       return;
     }
@@ -101,7 +104,7 @@ export default function RegistrarConvenioModal({
     try {
       await onRegister(
         {
-          resolution_number: resolutionNumber.trim(),
+          resolution_number: normalizedCode,
           start_date: startDate,
           end_date: endDate,
           responsables: validResponsables.map((r) => ({
@@ -158,7 +161,7 @@ export default function RegistrarConvenioModal({
             onChange={(e) =>
               setResolutionNumber(e.target.value.toUpperCase())
             }
-            placeholder={`EJ: 001-${new Date().getFullYear()}`}
+            placeholder={`EJ: 001-${limaYear}`}
             className="w-full border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:outline-none focus:border-gold uppercase"
           />
         </div>

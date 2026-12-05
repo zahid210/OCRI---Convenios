@@ -4,6 +4,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -40,6 +41,9 @@ export class UpdateUserDto {
   })
   @MaxByteLength(PASSWORD_MAX_BYTES, {
     message: `La contraseña no puede exceder ${PASSWORD_MAX_BYTES} bytes`,
+  })
+  @Matches(/\S/, {
+    message: 'La contraseña no puede contener solo espacios en blanco',
   })
   password?: string;
 }

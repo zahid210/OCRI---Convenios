@@ -2,7 +2,6 @@
 // noinspection DuplicatedCode
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   deleteOpinionRequest,
   downloadFile,
@@ -132,7 +131,6 @@ export default function Stage1Propuesta({
 }) {
   const toast = useToast();
   const confirm = useConfirm();
-  const router = useRouter();
 
   const { agreement, opinion_requests, counts, config } = status;
   const documents = status.documents ?? [];
@@ -477,6 +475,13 @@ export default function Stage1Propuesta({
     disabled: boolean;
     tooltip: string;
   } => {
+    if (
+      doc.deliverable_id != null ||
+      doc.adenda_id != null ||
+      doc.stage === "ETAPA_3_SEGUIMIENTO"
+    ) {
+      return { kind: "none", disabled: true, tooltip: "" };
+    }
     const code = doc.document_types?.code ?? "";
 
     switch (code) {
@@ -611,9 +616,31 @@ export default function Stage1Propuesta({
   // cleanup (`cancelled = true`) cancelaría el onRefresh que sigue al envío,
   // dejando la UI sin actualizar hasta recargar la página.
   const autoSendingRef = useRef(false);
+  const [autoSendFailed, setAutoSendFailed] = useState(false);
+
+  const handleManualSendToRectorado = async () => {
+    if (autoSendingRef.current) return;
+    autoSendingRef.current = true;
+    setAutoSendFailed(false);
+    try {
+      if (processStatus === "OPINIONES_COMPLETAS") {
+        await finalizeExpediente(agreementId);
+      }
+      await sendToRectorado(agreementId);
+      toast.success("Expediente enviado a Rectorado correctamente.");
+      await onRefresh();
+    } catch (err: unknown) {
+      setAutoSendFailed(true);
+      const message =
+        err instanceof Error ? err.message : "Error al enviar a Rectorado";
+      toast.error(message);
+    } finally {
+      autoSendingRef.current = false;
+    }
+  };
 
   useEffect(() => {
-    if (!allRectoradoReady || autoSendingRef.current) return;
+    if (!canManage || !allRectoradoReady || autoSendingRef.current) return;
     if (
       processStatus !== "OPINIONES_COMPLETAS" &&
       processStatus !== "EXPEDIENTE_TECNICO_LISTO"
@@ -624,6 +651,7 @@ export default function Stage1Propuesta({
 
     const autoSend = async () => {
       autoSendingRef.current = true;
+      setAutoSendFailed(false);
       try {
         if (processStatus === "OPINIONES_COMPLETAS") {
           await finalizeExpediente(agreementId);
@@ -635,12 +663,13 @@ export default function Stage1Propuesta({
         }
       } catch (err: unknown) {
         if (!cancelled) {
+          setAutoSendFailed(true);
           const message =
             err instanceof Error ? err.message : "Error al enviar a Rectorado";
           toast.error(message);
         }
       } finally {
-        if (!cancelled) autoSendingRef.current = false;
+        autoSendingRef.current = false;
       }
     };
 
@@ -649,7 +678,7 @@ export default function Stage1Propuesta({
     return () => {
       cancelled = true;
     };
-  }, [allRectoradoReady, processStatus, agreementId, onRefresh, toast, router]);
+  }, [allRectoradoReady, canManage, processStatus, agreementId, onRefresh, toast]);
 
   const openRespondModal = (requestId: number) => {
     setShowRespondModal(requestId);
@@ -685,7 +714,7 @@ export default function Stage1Propuesta({
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Generado
                   </span>
-                ) : processStatus === "OPINIONES_COMPLETAS" ? (
+                ) : (
                   <button
                     onClick={handleGenerateExpediente}
                     disabled={isGeneratingExpediente}
@@ -698,10 +727,6 @@ export default function Stage1Propuesta({
                     )}
                     Generar Expediente
                   </button>
-                ) : (
-                  <span className="text-xs text-gray-400 italic shrink-0">
-                    Pendiente
-                  </span>
                 )}
               </div>
 
@@ -773,6 +798,21 @@ export default function Stage1Propuesta({
                   </button>
                 )}
               </div>
+              {allRectoradoReady && autoSendFailed && (
+                <div className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <span>
+                    No se pudo completar el envío automático a Rectorado.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleManualSendToRectorado()}
+                    className="inline-flex items-center gap-1.5 bg-primary hover:bg-primary-hover text-white px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Reintentar envío a Rectorado
+                  </button>
+                </div>
+              )}
             </div>
           </SectionCard>
         )}
@@ -1061,6 +1101,16 @@ export default function Stage1Propuesta({
                               </span>{" "}
                               <span className="text-gray-800">
                                 {req.adesa_number || "—"}
+                              </span>
+                            </div>
+                          )}
+                          {req.observations && (
+                            <div className="col-span-2">
+                              <span className="text-xs font-semibold uppercase text-red-600">
+                                Observación:
+                              </span>{" "}
+                              <span className="text-gray-800">
+                                {req.observations}
                               </span>
                             </div>
                           )}

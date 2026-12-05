@@ -17,9 +17,11 @@ describe('AdendasService', () => {
       findMany: jest.fn(),
       findFirst: jest.fn(),
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       aggregate: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     dependencias: {
       findMany: jest.fn(),
@@ -162,10 +164,13 @@ describe('AdendasService', () => {
         start_date: new Date('2025-02-01'),
         end_date: new Date('2026-02-01'),
       },
-      opinion_requests: [{ id: 100n, status: 'VALIDADA' }],
+      opinion_requests: [
+        { id: 100n, status: 'VALIDADA', response_date: new Date('2026-06-01') },
+      ],
     });
     prisma.document_types.findUnique.mockResolvedValue({ id: 99n });
-    prisma.adendas.update.mockResolvedValue({
+    prisma.adendas.updateMany.mockResolvedValue({ count: 1 });
+    prisma.adendas.findUniqueOrThrow.mockResolvedValue({
       id: 5n,
       status: 'REGISTRADA',
     });
@@ -214,7 +219,9 @@ describe('AdendasService', () => {
         start_date: new Date('2025-02-01'),
         end_date: new Date('2026-02-01'),
       },
-      opinion_requests: [{ id: 100n, status: 'VALIDADA' }],
+      opinion_requests: [
+        { id: 100n, status: 'VALIDADA', response_date: new Date('2026-06-01') },
+      ],
     });
 
     const fakeFile = {
@@ -244,10 +251,16 @@ describe('AdendasService', () => {
         start_date: new Date('2025-02-01'),
         end_date: new Date('2026-02-01'),
       },
-      opinion_requests: [{ id: 101n, status: 'VALIDADA' }],
+      opinion_requests: [
+        { id: 101n, status: 'VALIDADA', response_date: new Date('2026-06-01') },
+      ],
     });
     prisma.document_types.findUnique.mockResolvedValue({ id: 99n });
-    prisma.adendas.update.mockResolvedValue({ id: 7n, status: 'REGISTRADA' });
+    prisma.adendas.updateMany.mockResolvedValue({ count: 1 });
+    prisma.adendas.findUniqueOrThrow.mockResolvedValue({
+      id: 7n,
+      status: 'REGISTRADA',
+    });
 
     const fakeFile = {
       originalname: 'adenda-02.pdf',
@@ -270,6 +283,41 @@ describe('AdendasService', () => {
     expect(deliverableCreateCall[0].data.title).toBe(
       'Plan de Trabajo (Modificación y Ampliación)',
     );
+  });
+
+  it('rechaza registrar la adenda si las opiniones están VALIDADAS pero aún sin respuesta adjunta (response_date null)', async () => {
+    prisma.adendas.findUnique.mockResolvedValue({
+      id: 8n,
+      agreement_id: 1n,
+      correlative: 1,
+      type: 'ADENDA_MODIFICACION',
+      status: 'EN_OPINIONES',
+      agreements: {
+        id: 1n,
+        tramite_code: '001-2025',
+        created_at: new Date('2025-02-01'),
+        process_status: 'EN_SEGUIMIENTO',
+        start_date: new Date('2025-02-01'),
+        end_date: new Date('2026-02-01'),
+      },
+      opinion_requests: [{ id: 102n, status: 'VALIDADA', response_date: null }],
+    });
+
+    const fakeFile = {
+      originalname: 'adenda-01.pdf',
+      mimetype: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4'),
+      size: 8,
+    };
+
+    await expect(
+      service.registerAdenda(
+        8,
+        { resolution_number: 'RR-200-2026' },
+        fakeFile,
+        1,
+      ),
+    ).rejects.toThrow('sin validar o sin respuesta adjunta');
   });
 
   it('lanza NotFoundException al consultar adendas de un convenio inexistente', async () => {

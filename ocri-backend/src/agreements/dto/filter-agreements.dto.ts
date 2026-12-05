@@ -1,11 +1,4 @@
-import {
-  IsIn,
-  IsNumber,
-  IsOptional,
-  IsString,
-  Max,
-  Min,
-} from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { VALID_TRANSITIONS } from '../../common/process.constants';
 
@@ -14,14 +7,14 @@ const PROCESS_STATUSES = Object.keys(VALID_TRANSITIONS);
 export class FilterAgreementsDto {
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'page debe ser un número' })
+  @IsInt({ message: 'page debe ser un número entero' })
   @Min(1)
   @Max(10000)
   page?: number;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'per_page debe ser un número' })
+  @IsInt({ message: 'per_page debe ser un número entero' })
   @Min(1)
   @Max(100)
   per_page?: number;
@@ -44,11 +37,13 @@ export class FilterAgreementsDto {
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'institution_id debe ser un número' })
+  @IsInt({ message: 'institution_id debe ser un número entero' })
+  @Min(1, { message: 'institution_id debe ser mayor o igual a 1' })
   institution_id?: number;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'agreement_type_id debe ser un número' })
+  @IsInt({ message: 'agreement_type_id debe ser un número entero' })
+  @Min(1, { message: 'agreement_type_id debe ser mayor o igual a 1' })
   agreement_type_id?: number;
 }

@@ -16,6 +16,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { FLOW_ROLES } from '../auth/role-sets';
+import { READ_ROLES } from '../auth/role-sets';
 import { ProcessService } from './process.service';
 import { safeMulterOptions } from '../common/uploads.config';
 import type { UploadFile } from '../common/uploads.config';
@@ -50,6 +51,7 @@ export class ProcessController {
 
   // ─── Consulta ───────────────────────────────────────────────────────────────
 
+  @Roles(...READ_ROLES)
   @Get(':agreementId/status')
   getProcessStatus(
     @Param('agreementId', ParseIntPipe) agreementId: number,
@@ -58,6 +60,7 @@ export class ProcessController {
     return this.processService.getProcessStatus(agreementId, req.user?.role);
   }
 
+  @Roles(...READ_ROLES)
   @Get(':agreementId/events')
   getProcessEvents(
     @Param('agreementId', ParseIntPipe) agreementId: number,
@@ -66,6 +69,7 @@ export class ProcessController {
     return this.processService.getProcessEvents(agreementId, req.user?.role);
   }
 
+  @Roles(...READ_ROLES)
   @Get(':agreementId/documents')
   getProcessDocuments(
     @Param('agreementId', ParseIntPipe) agreementId: number,
@@ -132,15 +136,6 @@ export class ProcessController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.processService.validateOpinionRequest(id, body, req.user?.id);
-  }
-
-  @Roles(...FLOW_ROLES)
-  @Post('opinion-requests/:id/cancel')
-  cancelOpinionRequest(
-    @Param('id', ParseIntPipe) id: number,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.processService.cancelOpinionRequest(id, req.user?.id);
   }
 
   @Roles(...FLOW_ROLES)

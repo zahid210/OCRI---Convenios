@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -14,7 +15,7 @@ import {
   normalizeUploadName,
   storeUploadedDocument,
 } from '../common/uploads.config';
-import { serializeBigInt } from '../common/process.constants';
+import { serializeBigInt, utcToday } from '../common/process.constants';
 import { isRestrictedRole, isVisibleToRestricted } from '../common/visibility';
 import { stripDocumentFilePaths } from '../common/document-view';
 import { CreateAdendaDto } from './dto/create-adenda.dto';
@@ -95,9 +96,13 @@ export class AdendasService {
   async getAdendas(agreementId: number, role?: string) {
     const agreement = await this.getAgreementOrThrow(agreementId);
     this.assertReadableByRole(agreement.process_status, role);
+    const restricted = isRestrictedRole(role);
 
     const adendas = await this.prisma.adendas.findMany({
-      where: { agreement_id: BigInt(agreementId) },
+      where: {
+        agreement_id: BigInt(agreementId),
+        ...(restricted ? { status: 'REGISTRADA' } : {}),
+      },
       include: {
         opinion_requests: {
           include: {
@@ -112,6 +117,7 @@ export class AdendasService {
           orderBy: { created_at: 'asc' },
         },
         documents: {
+          where: restricted ? { opinion_request_id: null } : undefined,
           include: {
             document_types: { select: { code: true, name: true } },
           },
@@ -124,10 +130,12 @@ export class AdendasService {
     const sanitized = adendas.map((adenda) => ({
       ...adenda,
       documents: stripDocumentFilePaths(adenda.documents),
-      opinion_requests: adenda.opinion_requests.map((req) => ({
-        ...req,
-        documents: stripDocumentFilePaths(req.documents),
-      })),
+      opinion_requests: restricted
+        ? []
+        : adenda.opinion_requests.map((req) => ({
+            ...req,
+            documents: stripDocumentFilePaths(req.documents),
+          })),
     }));
 
     return serializeBigInt(sanitized);
@@ -170,61 +178,73 @@ export class AdendasService {
       Math.max(Number(await this.appConfig.getOpinionDefaultDays()) || 5, 1),
       365,
     );
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + defaultDays);
+    const dueDate = utcToday();
+    dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const agg = await tx.adendas.aggregate({
-        where: { agreement_id: BigInt(agreementId) },
-        _max: { correlative: true },
-      });
-      const correlative = (agg._max.correlative ?? 0) + 1;
-      const now = new Date();
+    const created = await this.prisma
+      .$transaction(async (tx) => {
+        const agg = await tx.adendas.aggregate({
+          where: { agreement_id: BigInt(agreementId) },
+          _max: { correlative: true },
+        });
+        const correlative = (agg._max.correlative ?? 0) + 1;
+        const now = new Date();
 
-      const adenda = await tx.adendas.create({
-        data: {
-          agreement_id: BigInt(agreementId),
-          correlative,
-          type: dto.type,
-          status: 'EN_OPINIONES',
-          description: dto.description?.trim() || null,
-          requires_work_plan: true,
-          requested_at: now,
-        },
-      });
-
-      for (const depId of uniqueDepIds) {
-        await tx.opinion_requests.create({
+        const adenda = await tx.adendas.create({
           data: {
             agreement_id: BigInt(agreementId),
-            dependencia_id: BigInt(depId),
-            adenda_id: adenda.id,
-            stage: 'ETAPA_3_SEGUIMIENTO',
-            status: 'GENERADA',
-            due_at: dueDate,
-            created_at: now,
-            updated_at: now,
+            correlative,
+            type: dto.type,
+            status: 'EN_OPINIONES',
+            description: dto.description?.trim() || null,
+            requires_work_plan: true,
+            requested_at: now,
           },
         });
-      }
 
-      const label = ADENDA_TYPE_LABELS[dto.type] ?? dto.type;
-      await this.logEvent(
-        tx,
-        BigInt(agreementId),
-        'ADENDA_INICIADA',
-        `OCRI inició la Adenda N° ${String(correlative).padStart(2, '0')} (${label}) con ${uniqueDepIds.length} solicitud(es) de opinión.`,
-        userId,
-        {
-          adenda_id: Number(adenda.id),
-          correlative,
-          type: dto.type,
-          dependencia_ids: uniqueDepIds,
-        },
-      );
+        for (const depId of uniqueDepIds) {
+          await tx.opinion_requests.create({
+            data: {
+              agreement_id: BigInt(agreementId),
+              dependencia_id: BigInt(depId),
+              adenda_id: adenda.id,
+              stage: 'ETAPA_3_SEGUIMIENTO',
+              status: 'GENERADA',
+              due_at: dueDate,
+              created_at: now,
+              updated_at: now,
+            },
+          });
+        }
 
-      return adenda;
-    });
+        const label = ADENDA_TYPE_LABELS[dto.type] ?? dto.type;
+        await this.logEvent(
+          tx,
+          BigInt(agreementId),
+          'ADENDA_INICIADA',
+          `OCRI inició la Adenda N° ${String(correlative).padStart(2, '0')} (${label}) con ${uniqueDepIds.length} solicitud(es) de opinión.`,
+          userId,
+          {
+            adenda_id: Number(adenda.id),
+            correlative,
+            type: dto.type,
+            dependencia_ids: uniqueDepIds,
+          },
+        );
+
+        return adenda;
+      })
+      .catch((err) => {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002'
+        ) {
+          throw new ConflictException(
+            'Ya existe una adenda con el mismo correlativo o solicitud duplicada.',
+          );
+        }
+        throw err;
+      });
 
     return serializeBigInt(created);
   }
@@ -270,8 +290,8 @@ export class AdendasService {
       Math.max(Number(await this.appConfig.getOpinionDefaultDays()) || 5, 1),
       365,
     );
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + defaultDays);
+    const dueDate = utcToday();
+    dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
 
     await this.prisma.$transaction(async (tx) => {
       const now = new Date();
@@ -332,24 +352,20 @@ export class AdendasService {
     }
 
     const requests = adenda.opinion_requests;
-    const pending = requests.filter(
-      (r) =>
-        r.status !== 'VALIDADA' &&
-        r.status !== 'RESPONDIDA' &&
-        r.status !== 'CANCELADA',
-    );
+    const isResolved = (r: { status: string; response_date: Date | null }) =>
+      r.status === 'CANCELADA' ||
+      (r.status === 'VALIDADA' && r.response_date !== null);
+    const pending = requests.filter((r) => !isResolved(r));
     if (pending.length > 0) {
       throw new BadRequestException(
-        `Aún hay ${pending.length} solicitud(es) de opinión sin responder o validar en esta adenda.`,
+        `Aún hay ${pending.length} solicitud(es) de opinión sin validar o sin respuesta adjunta en esta adenda.`,
       );
     }
     if (
-      !requests.some(
-        (r) => r.status === 'VALIDADA' || r.status === 'RESPONDIDA',
-      )
+      !requests.some((r) => r.status === 'VALIDADA' && r.response_date !== null)
     ) {
       throw new BadRequestException(
-        'Debe existir al menos una opinión respondida o validada para registrar la adenda.',
+        'Debe existir al menos una opinión validada con respuesta adjunta para registrar la adenda.',
       );
     }
 
@@ -482,8 +498,8 @@ export class AdendasService {
           },
         });
 
-        const updatedAdenda = await tx.adendas.update({
-          where: { id: adenda.id },
+        const adendaUpdate = await tx.adendas.updateMany({
+          where: { id: adenda.id, status: 'EN_OPINIONES' },
           data: {
             status: 'REGISTRADA',
             resolution_number: resolutionNumber,
@@ -494,13 +510,34 @@ export class AdendasService {
             updated_at: now,
           },
         });
+        if (adendaUpdate.count === 0) {
+          throw new ConflictException(
+            'La adenda ya no está en curso y no puede registrarse nuevamente.',
+          );
+        }
+        const updatedAdenda = await tx.adendas.findUniqueOrThrow({
+          where: { id: adenda.id },
+        });
 
         if (parsedNewEndDate) {
+          const currentValidity = adenda.agreements.validity_status;
+          const preservedSpecial =
+            currentValidity === 'SUSPENDIDO' ||
+            currentValidity === 'RESCINDIDO';
+          const todayUtc = new Date(
+            Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+          );
+          const nextValidity = preservedSpecial
+            ? currentValidity
+            : parsedNewEndDate >= todayUtc
+              ? 'VIGENTE'
+              : 'VENCIDO';
+
           await tx.agreements.update({
             where: { id: adenda.agreement_id },
             data: {
               end_date: parsedNewEndDate,
-              validity_status: 'VIGENTE',
+              validity_status: nextValidity,
               updated_at: now,
             },
           });
@@ -585,6 +622,19 @@ export class AdendasService {
     const numStr = String(adenda.correlative).padStart(2, '0');
     const updated = await this.prisma.$transaction(async (tx) => {
       const now = new Date();
+      const adendaCancel = await tx.adendas.updateMany({
+        where: { id: adenda.id, status: 'EN_OPINIONES' },
+        data: {
+          status: 'CANCELADA',
+          updated_at: now,
+        },
+      });
+      if (adendaCancel.count === 0) {
+        throw new ConflictException(
+          'La adenda ya fue modificada de forma concurrente.',
+        );
+      }
+
       await tx.opinion_requests.updateMany({
         where: {
           adenda_id: adenda.id,
@@ -593,12 +643,8 @@ export class AdendasService {
         data: { status: 'CANCELADA', updated_at: now },
       });
 
-      const res = await tx.adendas.update({
+      const res = await tx.adendas.findUniqueOrThrow({
         where: { id: adenda.id },
-        data: {
-          status: 'CANCELADA',
-          updated_at: now,
-        },
       });
 
       await this.logEvent(

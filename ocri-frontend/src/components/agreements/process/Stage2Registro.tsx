@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { formatDateLima } from '@/lib/utils';
 import {
     publishConvenio,
     registerConvenio,
@@ -58,13 +59,13 @@ export default function Stage2Registro({
     const [isStartingSeguimiento, setIsStartingSeguimiento] = useState(false);
 
     const formatDate = (value?: string | null) =>
-        value ? new Date(value).toLocaleDateString('es-PE') : null;
+        value ? formatDateLima(value, '') || null : null;
 
     const handleApprove = async () => {
         const confirmed = await confirm({
             title: 'Suscribir Convenio',
             description:
-                '¿Rectorado aprueba y suscribe la propuesta de convenio? El flujo pasará a OCRI para publicación y registro.',
+                '¿Rectorado aprueba y suscribe la propuesta de convenio? El flujo pasará a OCRI para su registro formal y publicación.',
         });
         if (!confirmed) return;
         setIsDeciding(true);

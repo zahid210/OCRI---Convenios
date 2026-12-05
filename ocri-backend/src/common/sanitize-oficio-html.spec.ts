@@ -68,6 +68,8 @@ describe('sanitizeOficioHtml', () => {
     expect(sanitizeOficioHtml('<a href="javascript:alert(1)">x</a>')).toBe(
       '<a>x</a>',
     );
+    expect(sanitizeOficioHtml('<a href="javascript:">x</a>')).toBe('<a>x</a>');
+    expect(sanitizeOficioHtml('<a href="vbscript:">x</a>')).toBe('<a>x</a>');
   });
 
   it('conserva mailto: y anclas en <a>', () => {

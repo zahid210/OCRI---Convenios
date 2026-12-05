@@ -49,3 +49,24 @@ export function restrictStatusList(
   }
   return (current.in ?? []).filter((s) => visible.includes(s));
 }
+
+/**
+ * Redacta PII y campos internos de gestión en un convenio expuesto al rol
+ * restringido (`viewer`).
+ */
+export function redactAgreementForViewer<T extends Record<string, unknown>>(
+  agreement: T,
+): T {
+  const redacted: Record<string, unknown> = {
+    ...agreement,
+    applicant_name: null,
+    applicant_email: null,
+    applicant_unit: null,
+    rectorate_oficio_number: null,
+    observations: null,
+  };
+  if ('responsables' in agreement) {
+    redacted.responsables = [];
+  }
+  return redacted as T;
+}

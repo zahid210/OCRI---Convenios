@@ -32,10 +32,11 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   // Identificador de petición para correlacionar logs y respuestas de error.
+  const SAFE_REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
   app.use((req: Request, res: Response, next: NextFunction) => {
     const incoming = req.headers['x-request-id'];
-    const requestId =
-      (Array.isArray(incoming) ? incoming[0] : incoming) || randomUUID();
+    const raw = (Array.isArray(incoming) ? incoming[0] : incoming)?.trim();
+    const requestId = raw && SAFE_REQUEST_ID_RE.test(raw) ? raw : randomUUID();
     res.setHeader('X-Request-Id', requestId);
     req.headers['x-request-id'] = requestId;
     next();

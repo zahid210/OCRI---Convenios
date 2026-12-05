@@ -129,6 +129,16 @@ function DeliverableCard({
     }
   };
 
+  const handlePreviewDocument = async (docId: number) => {
+    try {
+      await openDocumentPreview(docId);
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo abrir el documento",
+      );
+    }
+  };
+
   const renderDocumentRow = (doc: (typeof documents)[number]) => (
     <div
       key={doc.id}
@@ -140,7 +150,7 @@ function DeliverableCard({
       </span>
       <button
         type="button"
-        onClick={() => openDocumentPreview(doc.id)}
+        onClick={() => void handlePreviewDocument(doc.id)}
         className="inline-flex items-center gap-1 text-primary hover:underline shrink-0"
         title="Ver documento"
       >
@@ -323,15 +333,44 @@ function DeliverableCard({
                   </button>
                 </>
               )}
-              {deliverable.status === "ACEPTADO" && (
-                <button
-                  type="button"
-                  onClick={() => onAttachResponse(deliverable)}
-                  className="inline-flex items-center gap-1.5 bg-gold hover:bg-gold-dark text-white px-3 py-1.5 text-sm transition-colors cursor-pointer"
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  Adjuntar respuesta
-                </button>
+              {(deliverable.status === "ACEPTADO" ||
+                deliverable.status === "RECIBIDO") && (
+                <div className="flex flex-wrap gap-2">
+                  {deliverable.status === "ACEPTADO" && (
+                    <button
+                      type="button"
+                      onClick={() => onAttachResponse(deliverable)}
+                      className="inline-flex items-center gap-1.5 bg-gold hover:bg-gold-dark text-white px-3 py-1.5 text-sm transition-colors cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Adjuntar respuesta
+                    </button>
+                  )}
+                  {deliverable.status === "RECIBIDO" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onEvaluate(deliverable.id, deliverable.title, "APPROVED")
+                        }
+                        className="inline-flex items-center gap-1.5 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 text-sm transition-colors cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Aprobar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onEvaluate(deliverable.id, deliverable.title, "OBSERVED")
+                        }
+                        className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-sm transition-colors cursor-pointer"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Observar
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -489,9 +528,26 @@ export default function Stage3Seguimiento({
   ) => {
     try {
       await submitDeliverable(deliverableId, files, responseDate);
-      toast.success("Respuesta adjuntada.");
+      const target = deliverables.find((d) => d.id === deliverableId);
+      const others = deliverables.filter((d) => d.id !== deliverableId);
+      const typesPresent = new Set([
+        ...others.map((d) => d.type),
+        ...(target ? [target.type] : []),
+      ]);
+      const willAutoConclude =
+        others.every((d) => d.status === "REGISTRADO") &&
+        typesPresent.has("PLAN_DE_TRABAJO") &&
+        typesPresent.has("INFORME_SEMESTRAL") &&
+        typesPresent.has("INFORME_FINAL");
+
+      toast.success(
+        willAutoConclude ? "Seguimiento concluido." : "Respuesta adjuntada.",
+      );
       setAdjuntarRespuestaModal(null);
       await onRefresh();
+      if (willAutoConclude) {
+        router.replace(NEXT_STAGE_DESTINATION(agreementId).toConvenio);
+      }
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "Error al adjuntar la respuesta";

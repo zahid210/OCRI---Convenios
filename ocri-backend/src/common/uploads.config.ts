@@ -57,9 +57,39 @@ export function proposalDir(
   createdAt: Date | string | null,
 ): string {
   const year = createdAt
-    ? new Date(createdAt).getFullYear()
-    : new Date().getFullYear();
+    ? new Date(createdAt).getUTCFullYear()
+    : new Date().getUTCFullYear();
   return `propuestas/${year}/propuesta-${String(agreementId)}`;
+}
+
+/** Año calendario actual en hora oficial de Perú (America/Lima, UTC-5). */
+export function currentLimaYear(now = new Date()): number {
+  return Number(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Lima',
+      year: 'numeric',
+    }).format(now),
+  );
+}
+
+/**
+ * Normaliza el código oficial del convenio al patrón `código-YYYY`.
+ * - Si ya contiene un año de 4 dígitos separado por `-`, `/` o espacio
+ *   (p. ej. `001-2026`, `001-2025`, `R.R. N° 0124-2026-UNCP`), lo conserva
+ *   en mayúsculas tal cual.
+ * - Si no incluye año (p. ej. `001` o `001-`), añade `-{añoActual}` según
+ *   la fecha oficial de Perú (`America/Lima`), resultando `001-2026`.
+ * - Devuelve `''` si el valor está vacío o compuesto solo por guiones.
+ */
+export function normalizeAgreementCode(raw: string, year?: number): string {
+  const clean = (raw ?? '').trim().toUpperCase().replace(/-+$/, '').trim();
+  if (!clean) return '';
+  if (
+    /(?:[-/\s](?:19|20)\d{2}(?:$|[-/\s]))|(?:^(?:19|20)\d{2}[-/\s])/.test(clean)
+  ) {
+    return clean;
+  }
+  return `${clean}-${year ?? currentLimaYear()}`;
 }
 
 /**
@@ -95,8 +125,8 @@ export function agreementDir(
     const year = yearMatch
       ? yearMatch[1]
       : createdAt
-        ? new Date(createdAt).getFullYear()
-        : new Date().getFullYear();
+        ? new Date(createdAt).getUTCFullYear()
+        : new Date().getUTCFullYear();
     return `${year}/${clean}`;
   }
 
@@ -111,8 +141,8 @@ export function agreementDir(
   const year = anyYear
     ? anyYear[1]
     : createdAt
-      ? new Date(createdAt).getFullYear()
-      : new Date().getFullYear();
+      ? new Date(createdAt).getUTCFullYear()
+      : new Date().getUTCFullYear();
   return `${year}/${safeSegment}`;
 }
 
@@ -217,6 +247,7 @@ const ALLOWED_EXTENSIONS = new Set([
  */
 export const DOC_TYPE_EXTENSIONS: Record<string, Set<string>> = {
   PROPUESTA_CONVENIO: new Set(['.docx', '.pdf']),
+  PROPUESTA_CONVENIO_FIRMA: new Set(['.docx']),
 };
 
 /** Número de bytes mínimo a leer del stream para validar el magic byte. */
@@ -319,12 +350,18 @@ export function sanitizeUploadName(name: string): string {
       `Tipo de archivo no permitido (${ext || 'sin extensión'}). Permitidos: ${[...ALLOWED_EXTENSIONS].join(', ')}`,
     );
   }
-  let base = basename(original).replace(/[^A-Za-z0-9._\-()ºÀ-ſ ]/g, '_');
+  let base = basename(original).replace(/[^A-Za-z0-9._\-()°ºÀ-ſ ]/g, '_');
   if (!base) {
     throw new BadRequestException('Nombre de archivo inválido');
   }
   if (!extname(base)) {
     base += ext;
+  }
+  const finalExt = extname(base);
+  const stem = base.slice(0, base.length - finalExt.length);
+  const MAX_UPLOAD_STEM_LEN = 120;
+  if (stem.length > MAX_UPLOAD_STEM_LEN) {
+    base = `${stem.slice(0, MAX_UPLOAD_STEM_LEN).trimEnd()}${finalExt}`;
   }
   return base;
 }
@@ -436,7 +473,10 @@ function safeStorageEngine(): MulterStorageEngine {
 
       original.on('end', () => {
         if (rejected) return;
-        const ok = check ? check(Buffer.concat(head)) : true;
+        const fullBuffer = Buffer.concat(chunks, fileSize);
+        const target =
+          ext === '.docx' || ext === '.xlsx' ? fullBuffer : Buffer.concat(head);
+        const ok = check ? check(target) : true;
         if (!ok) {
           return reject(
             new BadRequestException(
@@ -445,7 +485,7 @@ function safeStorageEngine(): MulterStorageEngine {
           );
         }
         cb(null, {
-          buffer: Buffer.concat(chunks, fileSize),
+          buffer: fullBuffer,
           size: fileSize,
         });
       });

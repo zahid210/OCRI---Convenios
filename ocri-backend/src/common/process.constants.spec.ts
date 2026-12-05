@@ -2,6 +2,7 @@ import {
   EXPIRATION_WARNING_DAYS,
   deriveTemporalStatus,
   serializeBigInt,
+  utcToday,
   validateTransition,
 } from './process.constants';
 import { BadRequestException } from '@nestjs/common';
@@ -54,9 +55,9 @@ describe('process.constants', () => {
 
   describe('deriveTemporalStatus', () => {
     const relative = (days: number) => {
-      const d = new Date();
-      d.setDate(d.getDate() + days);
-      return d;
+      const base = utcToday();
+      base.setUTCDate(base.getUTCDate() + days);
+      return base;
     };
 
     it('sin fecha → SIN_FECHA sin días restantes', () => {
@@ -78,10 +79,10 @@ describe('process.constants', () => {
       expect(days_remaining).toBeLessThan(0);
     });
 
-    it('hoy → POR_VENCER (0 días)', () => {
-      expect(deriveTemporalStatus(relative(0)).temporal_status).toBe(
-        'POR_VENCER',
-      );
+    it('hoy en medianoche UTC → POR_VENCER (0 días exactos)', () => {
+      const res = deriveTemporalStatus(relative(0));
+      expect(res.temporal_status).toBe('POR_VENCER');
+      expect(res.days_remaining).toBe(0);
     });
 
     it('dentro del umbral → POR_VENCER', () => {

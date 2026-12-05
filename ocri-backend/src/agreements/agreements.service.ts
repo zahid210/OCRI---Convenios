@@ -21,6 +21,8 @@ import {
   serializeBigInt,
   ProcessStatus,
   PROPOSAL_STATUSES,
+  toUtcDateOnly,
+  utcToday,
 } from '../common/process.constants';
 import { CreateAgreementDto } from './dto/create-agreement.dto';
 import { UpdateAgreementDto } from './dto/update-agreement.dto';
@@ -29,6 +31,7 @@ import { StorageService } from '../common/storage/storage.service';
 import {
   isRestrictedRole,
   isVisibleToRestricted,
+  redactAgreementForViewer,
   restrictStatusList,
 } from '../common/visibility';
 
@@ -350,14 +353,20 @@ export class AgreementsService {
       }),
     ]);
 
-    // Enriquecer cada fila con el semáforo temporal derivado en vivo (misma
-    // lógica que getExpirationTracking/reportes) para que dashboard y listados
-    // usen el mismo criterio (umbral EXPIRATION_WARNING_DAYS) y no re-deriven
-    // un Vencido/Vigente binario que ignora el estado POR_VENCER.
+    const restricted = isRestrictedRole(role);
     const dataWithStatus = data.map((a) => {
       const temporal = deriveTemporalStatus(a.end_date);
+      const base = restricted
+        ? {
+            ...redactAgreementForViewer(a),
+            _count: {
+              ...a._count,
+              opinion_requests: 0,
+            },
+          }
+        : a;
       return {
-        ...a,
+        ...base,
         temporal_status: temporal.temporal_status,
         days_remaining: temporal.days_remaining,
       };
@@ -369,7 +378,7 @@ export class AgreementsService {
         total,
         page,
         per_page: perPage,
-        last_page: Math.ceil(total / perPage),
+        last_page: Math.max(1, Math.ceil(total / perPage)),
       },
     });
   }
@@ -389,11 +398,12 @@ export class AgreementsService {
 
     // El rol restringido no debe poder confirmar la existencia de propuestas ni
     // de convenios en trámite: se responde 404 igual que si no existiera.
-    if (
-      isRestrictedRole(role) &&
-      !isVisibleToRestricted(agreement.process_status)
-    ) {
-      throw new NotFoundException(`Convenio con ID #${id} no encontrado`);
+    // Tampoco debe recibir PII ni datos internos de gestión.
+    if (isRestrictedRole(role)) {
+      if (!isVisibleToRestricted(agreement.process_status)) {
+        throw new NotFoundException(`Convenio con ID #${id} no encontrado`);
+      }
+      return serializeBigInt<unknown>(redactAgreementForViewer(agreement));
     }
 
     return serializeBigInt<unknown>(agreement);
@@ -466,6 +476,20 @@ export class AgreementsService {
       throw new BadRequestException(
         'La fecha de fin no puede ser anterior a la fecha de inicio.',
       );
+    }
+
+    if (
+      dto.end_date !== undefined &&
+      current.validity_status !== 'SUSPENDIDO' &&
+      current.validity_status !== 'RESCINDIDO' &&
+      current.validity_status !== 'PENDIENTE'
+    ) {
+      if (effectiveEnd === null) {
+        data.validity_status = 'VIGENTE';
+      } else {
+        data.validity_status =
+          toUtcDateOnly(effectiveEnd) < utcToday() ? 'VENCIDO' : 'VIGENTE';
+      }
     }
 
     const newResolution =

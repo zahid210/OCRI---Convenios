@@ -3,7 +3,7 @@ import { readXlsxBuffer } from './xlsx-builder';
 import { ReportsService } from './reports.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { REPORT_STATUSES } from './dto/filter-reports.dto';
-import { IN_FLIGHT_STATUSES } from '../common/process.constants';
+import { IN_FLIGHT_STATUSES, utcToday } from '../common/process.constants';
 import { VIEWER_VISIBLE_STATUSES } from '../common/visibility';
 
 /**
@@ -19,15 +19,11 @@ describe('ReportsService', () => {
     agreements: { findMany: jest.fn() },
   };
 
-  const hoy = (): Date => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  };
+  const hoy = (): Date => utcToday();
 
   const enDias = (n: number): Date => {
     const d = hoy();
-    d.setDate(d.getDate() + n);
+    d.setUTCDate(d.getUTCDate() + n);
     return d;
   };
 
@@ -142,6 +138,14 @@ describe('ReportsService', () => {
       });
     });
 
+    it("mapea 'Suspendido' y 'Rescindido' por validity_status", async () => {
+      await service.summary({ status: 'Suspendido' });
+      expect(ultimoWhere().validity_status).toBe('SUSPENDIDO');
+
+      await service.summary({ status: 'Rescindido' });
+      expect(ultimoWhere().validity_status).toBe('RESCINDIDO');
+    });
+
     it('convierte agreement_type_id e institution_id a BigInt', async () => {
       await service.summary({ agreement_type_id: 7, institution_id: 4 });
       expect(ultimoWhere().agreement_type_id).toBe(7n);
@@ -202,11 +206,21 @@ describe('ReportsService', () => {
         convenio({ id: 4n, end_date: enDias(45) }), // Por Vencer
         convenio({ id: 5n, end_date: enDias(-20) }), // Vencido
         convenio({ id: 6n, end_date: null }), // Sin Fecha
+        convenio({
+          id: 7n,
+          validity_status: 'SUSPENDIDO',
+          end_date: enDias(120),
+        }),
+        convenio({
+          id: 8n,
+          validity_status: 'RESCINDIDO',
+          end_date: enDias(120),
+        }),
       ]);
 
       const r = await service.summary({});
 
-      expect(r.total).toBe(6);
+      expect(r.total).toBe(8);
       expect(r.por_estado).toEqual(
         Object.fromEntries([
           ['No Suscrito', 1],
@@ -215,6 +229,8 @@ describe('ReportsService', () => {
           ['Por Vencer', 1],
           ['Vencido', 1],
           ['Sin Fecha', 1],
+          ['Suspendido', 1],
+          ['Rescindido', 1],
         ]),
       );
       expect(r.en_tramite).toBe(1);
@@ -226,7 +242,7 @@ describe('ReportsService', () => {
   });
 
   describe('byStatus', () => {
-    it('devuelve siempre las seis filas en orden, rellenando con ceros', async () => {
+    it('devuelve siempre todas las filas en orden, rellenando con ceros', async () => {
       prisma.agreements.findMany.mockResolvedValue([
         convenio({ process_status: 'RECEPCIONADA' }),
       ]);
@@ -234,7 +250,10 @@ describe('ReportsService', () => {
       const r = await service.byStatus({});
 
       expect(r.map((fila) => fila.estado)).toEqual([...REPORT_STATUSES]);
-      expect(r.map((fila) => fila.cantidad)).toEqual([1, 0, 0, 0, 0, 0]);
+      expect(r.map((fila) => fila.cantidad)).toEqual([
+        1,
+        ...Array<number>(REPORT_STATUSES.length - 1).fill(0),
+      ]);
     });
   });
 

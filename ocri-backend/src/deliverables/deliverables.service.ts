@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { basename, extname } from 'path';
+import { extname } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   serializeBigInt,
@@ -324,6 +324,7 @@ export class DeliverablesService {
       throw new NotFoundException(`Entregable #${deliverableId} no encontrado`);
     }
 
+    await this.assertInMonitoringByDeliverable(deliverable.agreement_id);
     await this.assertWorkPlanRegisteredIfReport(
       deliverable.agreement_id,
       deliverable.type,
@@ -343,7 +344,7 @@ export class DeliverablesService {
       const existing = await this.prisma.documents.findFirst({
         where: { deliverable_id: deliverable.id, direction: 'SALIDA' },
       });
-      if (existing) return existing;
+      if (existing) return serializeBigInt(stripDocumentFilePath(existing));
     }
 
     const context = await this.buildSolicitudContext(deliverable);
@@ -371,9 +372,12 @@ export class DeliverablesService {
       oficioNumber,
       context.tramiteCode,
       context.createdAt,
-      previousDocs.length > 0
-        ? { ignorePaths: previousDocs.map((d) => d.file_path) }
-        : undefined,
+      {
+        agreementId: deliverable.agreement_id,
+        ...(previousDocs.length > 0
+          ? { ignorePaths: previousDocs.map((d) => d.file_path) }
+          : {}),
+      },
     );
 
     const docType = await this.prisma.document_types.findUnique({
@@ -408,7 +412,7 @@ export class DeliverablesService {
             deliverables: { connect: { id: deliverable.id } },
             name: context.name,
             file_path: filename,
-            original_name: basename(filename),
+            original_name: `${oficioNumber}.pdf`,
             extension: 'pdf',
             document_types: docType
               ? { connect: { id: docType.id } }
@@ -640,6 +644,7 @@ export class DeliverablesService {
       // dejaría un evento de solicitud sobre un plan aprobado.
       let d = await tx.deliverables.findFirst({
         where: { agreement_id: BigInt(agreementId), type: 'PLAN_DE_TRABAJO' },
+        orderBy: { id: 'desc' },
       });
 
       if (d) {
@@ -720,26 +725,16 @@ export class DeliverablesService {
       );
     }
 
-    if (type === 'INFORME_SEMESTRAL') {
+    if (type === 'INFORME_SEMESTRAL' && period) {
       const pending = await this.prisma.deliverables.findFirst({
         where: {
           agreement_id: BigInt(agreementId),
           type: 'INFORME_SEMESTRAL',
           status: 'SOLICITADO',
+          period,
         },
       });
       if (pending) {
-        if (period && pending.period !== period) {
-          const updated = await this.prisma.deliverables.update({
-            where: { id: pending.id },
-            data: {
-              period,
-              title: `Informe Semestral (${period})`,
-              updated_at: new Date(),
-            },
-          });
-          return serializeBigInt(updated);
-        }
         return serializeBigInt(pending);
       }
     }
@@ -759,30 +754,16 @@ export class DeliverablesService {
         : 'Informe Final';
 
     const deliverable = await this.prisma.$transaction(async (tx) => {
-      // B7-5 · La búsqueda de un informe pendiente y la creación viven en la
-      // MISMA transacción: sin esto, dos peticiones concurrentes podían crear
-      // dos Informes Semestrales en SOLICITADO. Con la lectura dentro del
-      // bloque serializado (InnoDB), la segunda ve la fila recién creada y la
-      // reutiliza en lugar de duplicarla.
-      if (type === 'INFORME_SEMESTRAL') {
+      if (type === 'INFORME_SEMESTRAL' && period) {
         const pending = await tx.deliverables.findFirst({
           where: {
             agreement_id: BigInt(agreementId),
             type: 'INFORME_SEMESTRAL',
             status: 'SOLICITADO',
+            period,
           },
         });
         if (pending) {
-          if (period && pending.period !== period) {
-            return tx.deliverables.update({
-              where: { id: pending.id },
-              data: {
-                period,
-                title: `Informe Semestral (${period})`,
-                updated_at: new Date(),
-              },
-            });
-          }
           return pending;
         }
       }
@@ -1081,6 +1062,7 @@ export class DeliverablesService {
       throw new NotFoundException(`Entregable #${deliverableId} no encontrado`);
     }
 
+    await this.assertInMonitoringByDeliverable(deliverable.agreement_id);
     await this.assertWorkPlanRegisteredIfReport(
       deliverable.agreement_id,
       deliverable.type,
@@ -1144,6 +1126,10 @@ export class DeliverablesService {
     }
 
     await this.assertInMonitoringByDeliverable(deliverable.agreement_id);
+    await this.assertWorkPlanRegisteredIfReport(
+      deliverable.agreement_id,
+      deliverable.type,
+    );
 
     if (
       deliverable.status !== 'RECIBIDO' &&
@@ -1153,6 +1139,18 @@ export class DeliverablesService {
       throw new BadRequestException(
         `Solo se revisan entregables en estado SOLICITADO, ACEPTADO o RECIBIDO. Estado actual: ${deliverable.status}`,
       );
+    }
+
+    if (decision === 'APPROVED') {
+      const submittedDoc = await this.prisma.documents.findFirst({
+        where: { deliverable_id: deliverable.id, direction: 'ENTRADA' },
+        select: { id: true },
+      });
+      if (!submittedDoc) {
+        throw new BadRequestException(
+          'Debe adjuntar el entregable antes de aprobarlo.',
+        );
+      }
     }
 
     if (decision === 'OBSERVED' && !observations?.trim()) {

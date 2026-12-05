@@ -69,6 +69,11 @@ describe('DeliverablesService', () => {
     it('responde 404 al rol viewer sobre un convenio en trámite', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(
@@ -85,6 +90,11 @@ describe('DeliverablesService', () => {
     it('permite al rol viewer la plantilla de un convenio formalizado', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(
@@ -100,6 +110,11 @@ describe('DeliverablesService', () => {
     it('permite a un rol operativo la plantilla de un convenio en trámite', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(
@@ -119,6 +134,11 @@ describe('DeliverablesService', () => {
     it('usa el año del tramite_code aunque el reloj del servidor sea otro', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(
@@ -144,6 +164,11 @@ describe('DeliverablesService', () => {
     it('rechaza observar cuando ya se alcanzó el máximo', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(deliverableRow({ status: 'RECIBIDO' })),
@@ -178,6 +203,11 @@ describe('DeliverablesService', () => {
     it('permite observar por debajo del máximo', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(deliverableRow({ status: 'RECIBIDO' })),
@@ -248,6 +278,11 @@ describe('DeliverablesService', () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
       const agreementUpdates: unknown[] = [];
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(
@@ -286,6 +321,9 @@ describe('DeliverablesService', () => {
           return Promise.resolve({});
         }),
       };
+      prisma.documents = {
+        findFirst: jest.fn(() => Promise.resolve({ id: 99n })),
+      };
       const tx = {
         deliverables: prisma.deliverables,
         agreements: prisma.agreements,
@@ -309,6 +347,11 @@ describe('DeliverablesService', () => {
     it('impide aceptar la solicitud de un informe si el Plan de Trabajo no está REGISTRADO', async () => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(

@@ -1,6 +1,8 @@
 import { Controller, Get, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { REPORT_ROLES } from '../auth/role-sets';
 import { FilterReportsDto } from './dto/filter-reports.dto';
 import { ReportsService } from './reports.service';
 
@@ -9,6 +11,7 @@ interface AuthenticatedRequest {
 }
 
 @UseGuards(JwtAuthGuard)
+@Roles(...REPORT_ROLES)
 @Controller('reports')
 export class ReportsController {
   constructor(private readonly reportsService: ReportsService) {}

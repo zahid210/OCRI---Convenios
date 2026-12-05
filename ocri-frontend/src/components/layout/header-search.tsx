@@ -109,7 +109,10 @@ export function HeaderSearch() {
       }
     };
     document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    return () => {
+      document.removeEventListener("mousedown", handler);
+      if (abortRef.current) abortRef.current.abort();
+    };
   }, []);
 
   const handleQueryChange = (value: string) => {
@@ -149,10 +152,7 @@ export function HeaderSearch() {
         {query && !loading && (
           <button
             type="button"
-            onClick={() => {
-              setQuery("");
-              setOpen(false);
-            }}
+            onClick={() => handleQueryChange("")}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-600 cursor-pointer"
             aria-label="Limpiar búsqueda"
           >

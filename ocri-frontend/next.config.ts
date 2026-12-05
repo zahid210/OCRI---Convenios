@@ -21,24 +21,25 @@ const nextConfig: NextConfig = {
   output: "standalone",
 
   async headers() {
+    const isProd = process.env.NODE_ENV === "production";
     const csp = [
       "default-src 'self'",
       // Next inyecta el runtime y el payload RSC en <script> inline sin nonce;
       // 'unsafe-inline' es la contrapartida de no usar nonces (proxy). El resto
       // de la política bloquea orígenes externos, frames y objectos embebidos.
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      `script-src 'self' 'unsafe-inline'${isProd ? "" : " 'unsafe-eval'"}`,
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
-      // connect-src permite https: porque el storage S3-compatible emite URLs
-      // prefirmadas en dominios externos para las descargas.
-      "connect-src 'self' http://localhost:3000 http://localhost:3001 https:",
+      // En producción todas las peticiones pasan por el proxy BFF en el mismo origen.
+      `connect-src 'self'${isProd ? "" : " http://localhost:3000 http://localhost:3001 https:"}`,
       "worker-src 'self' blob:",
       "child-src 'self' blob:",
+      "frame-src 'self' blob:",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      "object-src 'none'",
+      "object-src 'self' blob:",
     ].join("; ");
 
     return [

@@ -16,7 +16,7 @@ const baseAgreement = {
 
 describe('ProcessService · guardas de expediente', () => {
   let service: ProcessService;
-  let opinions: Array<{ status: string }>;
+  let opinions: Array<{ status: string; response_date?: Date | null }>;
   let documentRows: Array<{ document_types: { code: string | null } | null }>;
   let agreementStatus: string;
 
@@ -108,8 +108,19 @@ describe('ProcessService · guardas de expediente', () => {
     );
   });
 
-  it('generateExpediente procede cuando todas están validadas', async () => {
-    opinions = [{ status: 'VALIDADA' }, { status: 'VALIDADA' }];
+  it('generateExpediente lanza si están VALIDADAS pero sin respuesta adjunta (response_date null)', async () => {
+    opinions = [{ status: 'VALIDADA', response_date: null }];
+
+    await expect(service.generateExpediente(1)).rejects.toThrow(
+      'sin validar o sin respuesta adjunta',
+    );
+  });
+
+  it('generateExpediente procede cuando todas están validadas con respuesta adjunta', async () => {
+    opinions = [
+      { status: 'VALIDADA', response_date: new Date('2026-06-01') },
+      { status: 'VALIDADA', response_date: new Date('2026-06-02') },
+    ];
 
     await expect(service.generateExpediente(1)).resolves.toBeDefined();
   });

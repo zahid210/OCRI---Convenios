@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, type SyntheticEvent } from "react";
+import { useState, useEffect, useMemo, type SyntheticEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getExpirationTracking } from "@/lib/api";
+import { formatDateUtc, getAgreementCode } from "@/lib/utils";
 import { ExpirationTrackingItem } from "@/types/agreements";
 import { ClickableTableRow } from "@/components/ui/clickable-table-row";
 import { PagePagination } from "@/components/ui/page-pagination";
@@ -41,7 +42,27 @@ const VIGENCIA_CONFIG: Record<
     border: "border-gray-200",
     solid: "bg-gray-600 text-white border-gray-600",
   },
+  SUSPENDIDO: {
+    label: "Suspendido",
+    color: "text-amber-700",
+    bg: "bg-amber-50",
+    border: "border-amber-200",
+    solid: "bg-amber-600 text-white border-amber-600",
+  },
+  RESCINDIDO: {
+    label: "Rescindido",
+    color: "text-red-700",
+    bg: "bg-red-50",
+    border: "border-red-200",
+    solid: "bg-red-700 text-white border-red-700",
+  },
 };
+
+function effectiveStatus(item: ExpirationTrackingItem): string {
+  if (item.validity_status === "RESCINDIDO") return "Rescindido".toUpperCase();
+  if (item.validity_status === "SUSPENDIDO") return "SUSPENDIDO";
+  return item.temporal_status;
+}
 
 type FilterKey = "ALL" | "VIGENTE" | "POR_VENCER" | "VENCIDO";
 
@@ -88,29 +109,35 @@ export default function ConveniosPage() {
     setActiveSearch(search.trim());
   };
 
-  const filtered = items.filter((item) => {
-    if (filter !== "ALL" && item.temporal_status !== filter) return false;
-    if (activeSearch) {
-      const term = activeSearch.toLowerCase();
-      return (
-        item.title?.toLowerCase().includes(term) ||
-        item.resolution_number?.toLowerCase().includes(term) ||
-        item.institution_name?.toLowerCase().includes(term) ||
-        item.tramite_code?.toLowerCase().includes(term)
-      );
-    }
-    return true;
-  });
+  const filtered = useMemo(() => {
+    const term = activeSearch.toLowerCase();
+    return items.filter((item) => {
+      if (filter !== "ALL" && effectiveStatus(item) !== filter) return false;
+      if (term) {
+        return (
+          item.title?.toLowerCase().includes(term) ||
+          item.resolution_number?.toLowerCase().includes(term) ||
+          item.institution_name?.toLowerCase().includes(term) ||
+          item.tramite_code?.toLowerCase().includes(term)
+        );
+      }
+      return true;
+    });
+  }, [items, filter, activeSearch]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
   const paginated = filtered.slice((page - 1) * perPage, page * perPage);
 
-  const counts = {
-    ALL: items.length,
-    VIGENTE: items.filter((i) => i.temporal_status === "VIGENTE").length,
-    POR_VENCER: items.filter((i) => i.temporal_status === "POR_VENCER").length,
-    VENCIDO: items.filter((i) => i.temporal_status === "VENCIDO").length,
-  };
+  const counts = useMemo(
+    () => ({
+      ALL: items.length,
+      VIGENTE: items.filter((i) => effectiveStatus(i) === "VIGENTE").length,
+      POR_VENCER: items.filter((i) => effectiveStatus(i) === "POR_VENCER")
+        .length,
+      VENCIDO: items.filter((i) => effectiveStatus(i) === "VENCIDO").length,
+    }),
+    [items],
+  );
 
   return (
     <div className="space-y-6 pb-12 font-sans text-gray-700">
@@ -243,9 +270,9 @@ export default function ConveniosPage() {
                 </tr>
               ) : (
                 paginated.map((item) => {
+                  const statusKey = effectiveStatus(item);
                   const cfg =
-                    VIGENCIA_CONFIG[item.temporal_status] ||
-                    VIGENCIA_CONFIG.SIN_FECHA;
+                    VIGENCIA_CONFIG[statusKey] || VIGENCIA_CONFIG.SIN_FECHA;
 
                   return (
                     <ClickableTableRow
@@ -263,9 +290,9 @@ export default function ConveniosPage() {
                             <div className="font-medium text-gray-800 text-sm line-clamp-2">
                               {item.title || `Convenio #${item.id}`}
                             </div>
-                            {item.tramite_code && (
+                            {getAgreementCode(item) && (
                               <div className="text-[11px] font-mono text-primary-hover font-semibold">
-                                {item.tramite_code}
+                                {getAgreementCode(item)}
                               </div>
                             )}
                           </div>
@@ -282,16 +309,12 @@ export default function ConveniosPage() {
                         <div className="flex flex-col items-center gap-0.5">
                           {item.start_date && (
                             <span className="text-[10px] text-gray-400 font-mono">
-                              {new Date(item.start_date).toLocaleDateString(
-                                "es-PE",
-                              )}
+                              {formatDateUtc(item.start_date)}
                             </span>
                           )}
                           {item.end_date ? (
                             <span className="text-xs text-gray-700 bg-gray-50 px-2.5 py-1 border border-gray-200 font-mono">
-                              {new Date(item.end_date).toLocaleDateString(
-                                "es-PE",
-                              )}
+                              {formatDateUtc(item.end_date)}
                             </span>
                           ) : (
                             <span className="text-xs italic text-gray-400">

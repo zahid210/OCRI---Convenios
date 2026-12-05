@@ -20,7 +20,7 @@ import { CreateAgreementDto } from './dto/create-agreement.dto';
 import { UpdateAgreementDto } from './dto/update-agreement.dto';
 import { FilterAgreementsDto } from './dto/filter-agreements.dto';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { FLOW_ROLES, CREATOR_ROLES } from '../auth/role-sets';
+import { FLOW_ROLES, CREATOR_ROLES, READ_ROLES } from '../auth/role-sets';
 import { safeMulterOptions, UploadFile } from '../common/uploads.config';
 
 interface AuthenticatedRequest {
@@ -35,6 +35,7 @@ interface AuthenticatedRequest {
 export class AgreementsController {
   constructor(private readonly agreementsService: AgreementsService) {}
 
+  @Roles(...READ_ROLES)
   @Get('lookups/institutions')
   getInstitutions() {
     return this.agreementsService.getInstitutionsLookup();
@@ -45,6 +46,7 @@ export class AgreementsController {
     return this.agreementsService.getAgreementTypesLookup();
   }
 
+  @Roles(...READ_ROLES)
   @Get()
   findAll(
     @Query() filters: FilterAgreementsDto,
@@ -53,6 +55,7 @@ export class AgreementsController {
     return this.agreementsService.findAll(filters, req.user?.role);
   }
 
+  @Roles(...READ_ROLES)
   @Get('search')
   searchAgreements(
     @Query('q') q: string | undefined,
@@ -62,11 +65,13 @@ export class AgreementsController {
   }
 
   /** Semáforo de convenios registrados y vigentes */
+  @Roles(...READ_ROLES)
   @Get('expiration-tracking')
   getExpirationTracking(@Req() req: AuthenticatedRequest) {
     return this.agreementsService.getExpirationTracking(req.user?.role);
   }
 
+  @Roles(...READ_ROLES)
   @Get(':id')
   findOne(
     @Param('id', ParseIntPipe) id: number,

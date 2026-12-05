@@ -267,10 +267,22 @@ export function TemporalBadge({
 }) {
     if (!dueAt) return null;
 
-    const diffDays = Math.ceil(
-        // eslint-disable-next-line react-hooks/purity -- el aviso depende del reloj actual por diseño
-        (new Date(dueAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24),
-    );
+    const match = dueAt.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const dueUtcMs = match
+        ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+        : (() => {
+              const d = new Date(dueAt);
+              return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+          })();
+    const limaToday = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Lima',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date());
+    const [ty, tm, td] = limaToday.split('-').map(Number);
+    const todayUtcMs = Date.UTC(ty, tm - 1, td);
+    const diffDays = Math.round((dueUtcMs - todayUtcMs) / (1000 * 60 * 60 * 24));
 
     if (diffDays < 0) {
         return (

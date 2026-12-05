@@ -445,6 +445,8 @@ export default function ReportsPage() {
                 <option value="Vigente">Vigente</option>
                 <option value="Por Vencer">Por Vencer</option>
                 <option value="Vencido">Vencido</option>
+                <option value="Suspendido">Suspendido</option>
+                <option value="Rescindido">Rescindido</option>
                 {!isViewer && <option value="No Suscrito">No Suscrito</option>}
                 <option value="Sin Fecha">Sin Fecha</option>
               </select>

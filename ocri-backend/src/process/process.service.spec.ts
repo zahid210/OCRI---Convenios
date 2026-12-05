@@ -14,20 +14,28 @@ const requestRow = {
 
 describe('ProcessService · avance a OPINIONES_COMPLETAS', () => {
   let service: ProcessService;
-  let statuses: Array<{ status: string }>;
+  let statuses: Array<{ status: string; response_date: Date | null }>;
   let agreementStatus: string;
   let agreementUpdates: Array<Record<string, unknown>>;
+  let opinionUpdateManyArgs: Record<string, unknown> | undefined;
   let findManyArgs: Record<string, unknown> | undefined;
 
   beforeEach(async () => {
     statuses = [];
     agreementStatus = 'OPINIONES_EN_CURSO';
     agreementUpdates = [];
+    opinionUpdateManyArgs = undefined;
     findManyArgs = undefined;
 
     const tx = {
       opinion_requests: {
-        update: jest.fn(() => Promise.resolve({ id: 7n, status: 'CANCELADA' })),
+        updateMany: jest.fn((args: Record<string, unknown>) => {
+          opinionUpdateManyArgs = args;
+          return Promise.resolve({ count: 1 });
+        }),
+        findUniqueOrThrow: jest.fn(() =>
+          Promise.resolve({ id: 7n, status: 'VALIDADA' }),
+        ),
         findMany: jest.fn((args: Record<string, unknown>) => {
           findManyArgs = args;
           return Promise.resolve(statuses);
@@ -68,39 +76,61 @@ describe('ProcessService · avance a OPINIONES_COMPLETAS', () => {
   });
 
   it('avanza a OPINIONES_COMPLETAS cuando todas quedaron validadas', async () => {
-    statuses = [{ status: 'VALIDADA' }, { status: 'VALIDADA' }];
+    statuses = [
+      { status: 'VALIDADA', response_date: new Date('2026-06-01') },
+      { status: 'VALIDADA', response_date: new Date('2026-06-02') },
+    ];
 
-    await service.cancelOpinionRequest(7, 3);
+    await service.validateOpinionRequest(7, { valid: true }, 3);
 
     expect(agreementUpdates).toHaveLength(1);
     const updateData = agreementUpdates[0].data as { process_status?: string };
     expect(updateData.process_status).toBe('OPINIONES_COMPLETAS');
     expect(findManyArgs?.select).toEqual(
-      expect.objectContaining({ status: true }),
+      expect.objectContaining({ status: true, response_date: true }),
     );
   });
 
   it('no avanza si alguna opinión fue cancelada y no validada', async () => {
-    statuses = [{ status: 'CANCELADA' }, { status: 'VALIDADA' }];
+    statuses = [
+      { status: 'CANCELADA', response_date: null },
+      { status: 'VALIDADA', response_date: new Date('2026-06-01') },
+    ];
 
-    await service.cancelOpinionRequest(7, 3);
+    await service.validateOpinionRequest(7, { valid: true }, 3);
 
     expect(agreementUpdates).toHaveLength(0);
   });
 
   it('no avanza si aún hay opiniones pendientes', async () => {
-    statuses = [{ status: 'CANCELADA' }, { status: 'ENVIADA' }];
+    statuses = [
+      { status: 'CANCELADA', response_date: null },
+      { status: 'ENVIADA', response_date: null },
+    ];
 
-    await service.cancelOpinionRequest(7, 3);
+    await service.validateOpinionRequest(7, { valid: true }, 3);
 
     expect(agreementUpdates).toHaveLength(0);
   });
 
-  it('es no-op si el proceso ya está en OPINIONES_COMPLETAS', async () => {
-    statuses = [{ status: 'VALIDADA' }];
-    agreementStatus = 'OPINIONES_COMPLETAS';
+  it('no asigna response_date al validar ni avanza si falta el oficio de respuesta', async () => {
+    statuses = [
+      { status: 'VALIDADA', response_date: null },
+      { status: 'VALIDADA', response_date: new Date('2026-06-02') },
+    ];
 
-    await service.cancelOpinionRequest(7, 3);
+    await service.validateOpinionRequest(7, { valid: true }, 3);
+
+    const updateData = opinionUpdateManyArgs?.data as Record<string, unknown>;
+    expect(updateData.response_date).toBeUndefined();
+    expect(agreementUpdates).toHaveLength(0);
+  });
+
+  it('es no-op si el proceso ya está en OPINIONES_COMPLETAS o posterior', async () => {
+    statuses = [{ status: 'VALIDADA', response_date: new Date('2026-06-01') }];
+    agreementStatus = 'EXPEDIENTE_TECNICO_LISTO';
+
+    await service.validateOpinionRequest(7, { valid: true }, 3);
 
     expect(agreementUpdates).toHaveLength(0);
   });

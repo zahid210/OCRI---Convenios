@@ -195,6 +195,16 @@ export default function AdendasSection({
     }
   };
 
+  const handlePreviewDocument = async (docId: number) => {
+    try {
+      await openDocumentPreview(docId);
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo abrir el documento",
+      );
+    }
+  };
+
   const handleDeleteRequest = async (requestId: number) => {
     const confirmed = await confirm({
       title: "Eliminar solicitud",
@@ -273,12 +283,11 @@ export default function AdendasSection({
             adenda.opinion_requests.length > 0 &&
             adenda.opinion_requests.every(
               (r) =>
-                r.status === "VALIDADA" ||
-                r.status === "RESPONDIDA" ||
+                (r.status === "VALIDADA" && Boolean(r.response_date)) ||
                 r.status === "CANCELADA",
             ) &&
             adenda.opinion_requests.some(
-              (r) => r.status === "VALIDADA" || r.status === "RESPONDIDA",
+              (r) => r.status === "VALIDADA" && Boolean(r.response_date),
             );
 
           const signedDoc = adenda.documents.find(
@@ -351,7 +360,9 @@ export default function AdendasSection({
                         <div className="flex items-center gap-3">
                           <button
                             type="button"
-                            onClick={() => openDocumentPreview(signedDoc.id)}
+                            onClick={() =>
+                              void handlePreviewDocument(signedDoc.id)
+                            }
                             className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer"
                           >
                             Ver Adenda
@@ -633,7 +644,7 @@ export default function AdendasSection({
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            openDocumentPreview(solDoc.id)
+                                            void handlePreviewDocument(solDoc.id)
                                           }
                                           className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
                                         >
@@ -667,7 +678,7 @@ export default function AdendasSection({
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            openDocumentPreview(respDoc.id)
+                                            void handlePreviewDocument(respDoc.id)
                                           }
                                           className="inline-flex items-center gap-1 text-primary hover:underline shrink-0 cursor-pointer"
                                         >

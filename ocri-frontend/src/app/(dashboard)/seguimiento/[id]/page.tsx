@@ -23,8 +23,8 @@ export default function SeguimientoDetailPage({
     const router = useRouter();
     const user = useUser();
     const manage = canManage(user);
-    const agreementId = Number.parseInt(id, 10);
-    const hasValidId = agreementId > 0 && Number.isInteger(agreementId);
+    const agreementId = Number(id);
+    const hasValidId = Number.isInteger(agreementId) && agreementId > 0;
 
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -36,6 +36,7 @@ export default function SeguimientoDetailPage({
 
     const loadData = useCallback(async () => {
         try {
+            setError(null);
             const data = (await getProcessStatus(
                 agreementId,
             )) as ProcessStatusResponse;
@@ -52,6 +53,10 @@ export default function SeguimientoDetailPage({
                 setDeliverables(rawDeliverables as Deliverable[]);
                 setAdendas(rawAdendas as Adenda[]);
                 hasLoadedDeliverablesRef.current = true;
+            } else {
+                setDeliverables([]);
+                setAdendas([]);
+                hasLoadedDeliverablesRef.current = false;
             }
         } catch (err: unknown) {
             const message =
@@ -67,7 +72,13 @@ export default function SeguimientoDetailPage({
 
     useEffect(() => {
         if (!hasValidId) return;
-        const t = setTimeout(() => void loadData(), 0);
+        hasLoadedDeliverablesRef.current = false;
+        const t = setTimeout(() => {
+            setDeliverables([]);
+            setAdendas([]);
+            setIsLoading(true);
+            void loadData();
+        }, 0);
         return () => clearTimeout(t);
     }, [loadData, hasValidId]);
 

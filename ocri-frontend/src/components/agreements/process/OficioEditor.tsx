@@ -521,27 +521,11 @@ export default function OficioEditor({ initialHtml, css, onChange }: Props) {
       if (!html) return; // Solo texto plano: el navegador respeta los saltos.
 
       e.preventDefault();
-      const holder = document.createElement("div");
-      holder.innerHTML = html;
-
-      const clean = (parent: Element) => {
-        Array.from(parent.children).forEach((child) => {
-          if (!PASTE_KEEP_TAGS.has(child.tagName)) {
-            child.remove();
-            return;
-          }
-          Array.from(child.attributes).forEach((attr) => {
-            if (!PASTE_KEEP_ATTRS.has(attr.name.toLowerCase())) {
-              child.removeAttribute(attr.name);
-            }
-          });
-          clean(child);
-        });
-      };
-      clean(holder);
-
-      const safe = DOMPurify.sanitize(holder.innerHTML, {
-        FORBID_TAGS: ["script", "iframe", "object", "embed", "style", "link"],
+      // Sanitiza el string crudo con DOMPurify ANTES de tocar cualquier nodo
+      // del DOM para evitar evaluación de manejadores inline (DOM-XSS).
+      const safe = DOMPurify.sanitize(html, {
+        ALLOWED_TAGS: Array.from(PASTE_KEEP_TAGS, (t) => t.toLowerCase()),
+        ALLOWED_ATTR: Array.from(PASTE_KEEP_ATTRS),
       });
       if (!safe.trim()) return;
 

@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { NotificationsService } from './notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { VIEWER_VISIBLE_STATUSES } from '../common/visibility';
+import { utcToday } from '../common/process.constants';
 
 /**
  * Regresión de la auditoría de /notifications: los ack solo afectan al
@@ -24,15 +25,11 @@ describe('NotificationsService', () => {
     },
   };
 
-  const hoy = (): Date => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  };
+  const hoy = (): Date => utcToday();
 
   const enDias = (n: number): Date => {
     const d = hoy();
-    d.setDate(d.getDate() + n);
+    d.setUTCDate(d.getUTCDate() + n);
     return d;
   };
 
@@ -301,8 +298,7 @@ describe('NotificationsService', () => {
       const conOpinionesArgs = llamadas().find(
         ([a]) => a.where.opinion_requests,
       );
-      expect(conOpinionesArgs).toBeDefined();
-      expect(conOpinionesArgs?.[0].where.process_status).toEqual({ in: [] });
+      expect(conOpinionesArgs).toBeUndefined();
     });
 
     it('el viewer acota expiring/expired a los estados visibles', async () => {
