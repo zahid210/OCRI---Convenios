@@ -277,21 +277,43 @@ export class PdfMergerService {
     let totalPages = 0;
     const MAX_EXPEDIENTE_PAGES = 1500;
     for (const doc of orderedDocs) {
+      let pdfBytes: Buffer;
       try {
-        const pdfBytes = await this.storage.readRel(doc.file_path);
-        totalBytes += pdfBytes.length;
-        if (totalBytes > MAX_EXPEDIENTE_SOURCE_BYTES) {
-          throw new BadRequestException(
-            'El tamaño combinado de los PDFs supera el límite de 100 MB para fusionar el expediente técnico.',
-          );
-        }
-        const srcDoc = await PDFDocument.load(pdfBytes);
-        totalPages += srcDoc.getPageCount();
-        if (totalPages > MAX_EXPEDIENTE_PAGES) {
-          throw new BadRequestException(
-            `El expediente técnico supera el límite de ${MAX_EXPEDIENTE_PAGES} páginas combinadas.`,
-          );
-        }
+        pdfBytes = await this.storage.readRel(doc.file_path);
+      } catch (err) {
+        this.logger.warn(
+          `No se pudo leer el PDF ${doc.file_path} (doc #${doc.id}): ${err}`,
+        );
+        unreadable.push(`#${doc.id}`);
+        continue;
+      }
+
+      totalBytes += pdfBytes.length;
+      if (totalBytes > MAX_EXPEDIENTE_SOURCE_BYTES) {
+        throw new BadRequestException(
+          'El tamaño combinado de los PDFs supera el límite de 100 MB para fusionar el expediente técnico.',
+        );
+      }
+
+      let srcDoc: PDFDocument;
+      try {
+        srcDoc = await PDFDocument.load(pdfBytes);
+      } catch (err) {
+        this.logger.warn(
+          `No se pudo leer el PDF ${doc.file_path} (doc #${doc.id}): ${err}`,
+        );
+        unreadable.push(`#${doc.id}`);
+        continue;
+      }
+
+      totalPages += srcDoc.getPageCount();
+      if (totalPages > MAX_EXPEDIENTE_PAGES) {
+        throw new BadRequestException(
+          `El expediente técnico supera el límite de ${MAX_EXPEDIENTE_PAGES} páginas combinadas.`,
+        );
+      }
+
+      try {
         const copiedPages = await mergedPdf.copyPages(
           srcDoc,
           srcDoc.getPageIndices(),
@@ -300,9 +322,6 @@ export class PdfMergerService {
           mergedPdf.addPage(page);
         }
       } catch (err) {
-        if (err instanceof BadRequestException) {
-          throw err;
-        }
         this.logger.warn(
           `No se pudo leer el PDF ${doc.file_path} (doc #${doc.id}): ${err}`,
         );

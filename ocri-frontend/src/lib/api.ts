@@ -206,6 +206,7 @@ export async function openDocumentPreview(docId: number): Promise<void> {
     }
   }
 
+  let keepWindowOpen = false;
   try {
     const response = await fetch(getDocumentUrl(docId), {
       credentials: "same-origin",
@@ -213,7 +214,6 @@ export async function openDocumentPreview(docId: number): Promise<void> {
     });
 
     if (response.status === 401) {
-      win?.close();
       return handleUnauthorizedRedirect();
     }
 
@@ -244,7 +244,6 @@ export async function openDocumentPreview(docId: number): Promise<void> {
     if (!isInlinePreviewable) {
       // Archivos Word/Excel no se previsualizan en pestaña: cerramos la pestaña
       // en blanco y descargamos con su nombre y extensión reales.
-      win?.close();
       const filename = parseFilenameFromDisposition(
         response.headers.get("content-disposition"),
         `documento-${docId}`,
@@ -261,6 +260,7 @@ export async function openDocumentPreview(docId: number): Promise<void> {
 
     if (win) {
       win.location.href = url;
+      keepWindowOpen = true;
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } else {
       const fallback = window.open(url, "_blank", "noopener,noreferrer");
@@ -272,9 +272,10 @@ export async function openDocumentPreview(docId: number): Promise<void> {
       }
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     }
-  } catch (err) {
-    win?.close();
-    throw err;
+  } finally {
+    if (!keepWindowOpen) {
+      win?.close();
+    }
   }
 }
 

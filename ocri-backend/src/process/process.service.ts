@@ -3127,20 +3127,26 @@ export class ProcessService {
         d.file_path.startsWith(prefixWithSlash),
       );
 
-      try {
-        for (const doc of docsInProposalDir) {
-          const suffix = doc.file_path.slice(prefixWithSlash.length);
-          const newPath = `${targetDir}/${suffix}`;
-          if (
-            typeof this.storage.exists === 'function' &&
-            (await this.storage.exists(newPath))
-          ) {
+      const plannedMoves = docsInProposalDir.map((doc) => ({
+        id: doc.id,
+        oldPath: doc.file_path,
+        newPath: `${targetDir}/${doc.file_path.slice(prefixWithSlash.length)}`,
+      }));
+
+      if (typeof this.storage.exists === 'function') {
+        for (const item of plannedMoves) {
+          if (await this.storage.exists(item.newPath)) {
             throw new ConflictException(
               `Ya existe un archivo en el destino S3 para el código ${effectiveResolution}.`,
             );
           }
-          await this.storage.copyRel(doc.file_path, newPath);
-          movedDocs.push({ id: doc.id, oldPath: doc.file_path, newPath });
+        }
+      }
+
+      try {
+        for (const item of plannedMoves) {
+          await this.storage.copyRel(item.oldPath, item.newPath);
+          movedDocs.push(item);
         }
       } catch (copyErr) {
         for (const copied of movedDocs) {

@@ -82,9 +82,7 @@ export function currentLimaYear(now = new Date()): number {
 export function normalizeAgreementCode(raw: string, year?: number): string {
   const clean = (raw ?? '').trim().toUpperCase().replace(/-+$/, '').trim();
   if (!clean) return '';
-  if (
-    /(?:[-/\s](?:19|20)\d{2}(?:$|[-/\s]))|(?:^(?:19|20)\d{2}[-/\s])/.test(clean)
-  ) {
+  if (/[-/\s](?:19|20)\d{2}(?:$|[-/\s])|^(?:19|20)\d{2}[-/\s]/.test(clean)) {
     return clean;
   }
   return `${clean}-${year ?? currentLimaYear()}`;

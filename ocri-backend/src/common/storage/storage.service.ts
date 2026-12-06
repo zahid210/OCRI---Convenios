@@ -171,17 +171,21 @@ export class StorageService implements OnModuleInit {
    * del mismo directorio para evitar la carrera TOCTOU (`exists()` → `put()`).
    */
   private async withPutLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.putLocks.get(key) ?? Promise.resolve();
+    const prev = this.putLocks.get(key);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const tail = prev.then(
-      () => gate,
-      () => gate,
-    );
+    const tail = prev
+      ? prev.then(
+          () => gate,
+          () => gate,
+        )
+      : gate;
     this.putLocks.set(key, tail);
-    await prev.catch(() => undefined);
+    if (prev) {
+      await prev.catch(() => undefined);
+    }
     try {
       return await fn();
     } finally {
