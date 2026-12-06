@@ -158,23 +158,8 @@ export class AdendasService {
       );
     }
 
-    const uniqueDepIds = Array.from(new Set(dto.dependencia_ids));
-    const deps = await this.prisma.dependencias.findMany({
-      where: { id: { in: uniqueDepIds.map((id) => BigInt(id)) } },
-      select: { id: true },
-    });
-    if (deps.length !== uniqueDepIds.length) {
-      throw new BadRequestException(
-        'Algunas dependencias seleccionadas no existen.',
-      );
-    }
-
-    const defaultDays = Math.min(
-      Math.max(Number(await this.appConfig.getOpinionDefaultDays()) || 5, 1),
-      365,
-    );
-    const dueDate = utcToday();
-    dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
+    const { uniqueDepIds, dueDate } =
+      await this.validateDependenciasAndComputeDueDate(dto.dependencia_ids);
 
     const created = await this.prisma
       .$transaction(async (tx) => {
@@ -291,23 +276,8 @@ export class AdendasService {
       );
     }
 
-    const uniqueDepIds = Array.from(new Set(dependenciaIds));
-    const deps = await this.prisma.dependencias.findMany({
-      where: { id: { in: uniqueDepIds.map((id) => BigInt(id)) } },
-      select: { id: true },
-    });
-    if (deps.length !== uniqueDepIds.length) {
-      throw new BadRequestException(
-        'Algunas dependencias seleccionadas no existen.',
-      );
-    }
-
-    const defaultDays = Math.min(
-      Math.max(Number(await this.appConfig.getOpinionDefaultDays()) || 5, 1),
-      365,
-    );
-    const dueDate = utcToday();
-    dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
+    const { uniqueDepIds, dueDate } =
+      await this.validateDependenciasAndComputeDueDate(dependenciaIds);
 
     const addedCount = await this.prisma
       .$transaction(async (tx) => {
@@ -798,5 +768,29 @@ export class AdendasService {
     });
 
     return serializeBigInt(updated);
+  }
+
+  private async validateDependenciasAndComputeDueDate(
+    dependenciaIds: number[],
+  ): Promise<{ uniqueDepIds: number[]; dueDate: Date }> {
+    const uniqueDepIds = Array.from(new Set(dependenciaIds));
+    const deps = await this.prisma.dependencias.findMany({
+      where: { id: { in: uniqueDepIds.map((id) => BigInt(id)) } },
+      select: { id: true },
+    });
+    if (deps.length !== uniqueDepIds.length) {
+      throw new BadRequestException(
+        'Algunas dependencias seleccionadas no existen.',
+      );
+    }
+
+    const defaultDays = Math.min(
+      Math.max(Number(await this.appConfig.getOpinionDefaultDays()) || 5, 1),
+      365,
+    );
+    const dueDate = utcToday();
+    dueDate.setUTCDate(dueDate.getUTCDate() + defaultDays);
+
+    return { uniqueDepIds, dueDate };
   }
 }

@@ -1,18 +1,13 @@
 "use client";
-// noinspection DuplicatedCode
 
-import { useCallback, useEffect, useRef, useState, use } from "react";
+import { use } from "react";
 import { useRouter } from "next/navigation";
-import { getAdendas, getDeliverables, getProcessStatus } from "@/lib/api";
 import { AlertTriangle, ArrowLeft, Loader2 } from "lucide-react";
-import { Adenda, Deliverable, ProcessStatusResponse } from "@/types/agreements";
 import { useUser } from "@/components/user-provider";
 import { canManage } from "@/lib/auth";
 import Stage3Seguimiento from "@/components/agreements/process/Stage3Seguimiento";
 import AgreementHeader from "@/components/agreements/process/AgreementHeader";
-import { ProcessDetail } from "@/components/agreements/process/shared";
-
-const ETAPA3_STATUSES = ["PUBLICADO", "EN_SEGUIMIENTO", "SEGUIMIENTO_CONCLUIDO"];
+import { useAgreementProcessDetail } from "@/components/agreements/process/useAgreementProcessDetail";
 
 export default function SeguimientoDetailPage({
     params,
@@ -24,70 +19,20 @@ export default function SeguimientoDetailPage({
     const user = useUser();
     const manage = canManage(user);
     const agreementId = Number(id);
-    const hasValidId = Number.isInteger(agreementId) && agreementId > 0;
 
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [status, setStatus] = useState<ProcessDetail | null>(null);
-    const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
-    const [adendas, setAdendas] = useState<Adenda[]>([]);
-    const [isLoadingDeliverables, setIsLoadingDeliverables] = useState(false);
-    const hasLoadedDeliverablesRef = useRef(false);
-    const requestSeqRef = useRef(0);
-
-    const loadData = useCallback(async () => {
-        const seq = ++requestSeqRef.current;
-        try {
-            setError(null);
-            const data = (await getProcessStatus(
-                agreementId,
-            )) as ProcessStatusResponse;
-            if (seq !== requestSeqRef.current) return;
-            setStatus(data as unknown as ProcessDetail);
-
-            if (ETAPA3_STATUSES.includes(data.agreement.process_status)) {
-                if (!hasLoadedDeliverablesRef.current) {
-                    setIsLoadingDeliverables(true);
-                }
-                const [rawDeliverables, rawAdendas] = await Promise.all([
-                    getDeliverables(agreementId),
-                    getAdendas(agreementId),
-                ]);
-                if (seq !== requestSeqRef.current) return;
-                setDeliverables(rawDeliverables as Deliverable[]);
-                setAdendas(rawAdendas as Adenda[]);
-                hasLoadedDeliverablesRef.current = true;
-            } else {
-                setDeliverables([]);
-                setAdendas([]);
-                hasLoadedDeliverablesRef.current = false;
-            }
-        } catch (err: unknown) {
-            if (seq !== requestSeqRef.current) return;
-            const message =
-                err instanceof Error
-                    ? err.message
-                    : "Error al cargar el seguimiento";
-            setError(message);
-        } finally {
-            if (seq === requestSeqRef.current) {
-                setIsLoading(false);
-                setIsLoadingDeliverables(false);
-            }
-        }
-    }, [agreementId]);
-
-    useEffect(() => {
-        if (!hasValidId) return;
-        hasLoadedDeliverablesRef.current = false;
-        const t = setTimeout(() => {
-            setDeliverables([]);
-            setAdendas([]);
-            setIsLoading(true);
-            void loadData();
-        }, 0);
-        return () => clearTimeout(t);
-    }, [loadData, hasValidId]);
+    const {
+        hasValidId,
+        status,
+        deliverables,
+        adendas,
+        isLoading,
+        isLoadingDeliverables,
+        error,
+        loadData,
+    } = useAgreementProcessDetail(
+        agreementId,
+        "Error al cargar el seguimiento",
+    );
 
     if (!hasValidId) {
         return (

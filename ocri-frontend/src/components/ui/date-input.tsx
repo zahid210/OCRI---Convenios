@@ -81,9 +81,7 @@ export function DateInput({
     if (editingText.length < 10) return false;
     const iso = displayToIso(editingText);
     if (!iso) return true;
-    if (min && iso < min) return true;
-    if (max && iso > max) return true;
-    return false;
+    return Boolean((min && iso < min) || (max && iso > max));
   })();
 
   const handleBlur = () => {

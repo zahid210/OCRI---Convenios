@@ -66,7 +66,7 @@ describe('DeliverablesService', () => {
   // ─── B7-1 · Confinamiento de la plantilla por rol ──────────────────────────
 
   describe('getRequestDocumentTemplate · confinamiento por rol (B7-1)', () => {
-    it('responde 404 al rol viewer sobre un convenio en trámite', async () => {
+    const mockTemplateLookup = (agreementProcessStatus: string) => {
       const prisma = (service as unknown as { prisma: Record<string, unknown> })
         .prisma;
       prisma.agreements = {
@@ -77,10 +77,16 @@ describe('DeliverablesService', () => {
       prisma.deliverables = {
         findUnique: jest.fn(() =>
           Promise.resolve(
-            deliverableRow({ agreements: agreementRow('ETAPA_3') }),
+            deliverableRow({
+              agreements: agreementRow(agreementProcessStatus),
+            }),
           ),
         ),
       };
+    };
+
+    it('responde 404 al rol viewer sobre un convenio en trámite', async () => {
+      mockTemplateLookup('ETAPA_3');
 
       await expect(
         service.getRequestDocumentTemplate(10, 'viewer'),
@@ -88,40 +94,14 @@ describe('DeliverablesService', () => {
     });
 
     it('permite al rol viewer la plantilla de un convenio formalizado', async () => {
-      const prisma = (service as unknown as { prisma: Record<string, unknown> })
-        .prisma;
-      prisma.agreements = {
-        findUnique: jest.fn(() =>
-          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
-        ),
-      };
-      prisma.deliverables = {
-        findUnique: jest.fn(() =>
-          Promise.resolve(
-            deliverableRow({ agreements: agreementRow('PUBLICADO') }),
-          ),
-        ),
-      };
+      mockTemplateLookup('PUBLICADO');
 
       const result = await service.getRequestDocumentTemplate(10, 'viewer');
       expect(result.oficio_number).toContain('PLAN');
     });
 
     it('permite a un rol operativo la plantilla de un convenio en trámite', async () => {
-      const prisma = (service as unknown as { prisma: Record<string, unknown> })
-        .prisma;
-      prisma.agreements = {
-        findUnique: jest.fn(() =>
-          Promise.resolve({ process_status: 'EN_SEGUIMIENTO' }),
-        ),
-      };
-      prisma.deliverables = {
-        findUnique: jest.fn(() =>
-          Promise.resolve(
-            deliverableRow({ agreements: agreementRow('ETAPA_3') }),
-          ),
-        ),
-      };
+      mockTemplateLookup('ETAPA_3');
 
       const result = await service.getRequestDocumentTemplate(10, 'procesador');
       expect(result.oficio_number).toContain('PLAN');

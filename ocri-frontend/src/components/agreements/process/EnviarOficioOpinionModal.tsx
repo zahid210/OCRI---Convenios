@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, FileText, Loader2 } from "lucide-react";
 import { getOficioOpinionTemplate } from "@/lib/api";
-import { useToast } from "@/components/ui/toast";
 import OficioEditorModal from "./OficioEditorModal";
 import { ModalShell } from "./shared";
 import { applyOficioNumberToBody } from "./oficio-number";
+import { useOficioTemplateDraft } from "./useOficioTemplateDraft";
 
 interface GenerarOficioPayload {
   bodyHtml: string;
@@ -29,49 +29,26 @@ export default function EnviarOficioOpinionModal({
   onGenerate,
   onCancel,
 }: EnviarOficioOpinionModalProps) {
-  const toast = useToast();
-
   const [sendVia, setSendVia] = useState("ADESA");
   const [adesaNumber, setAdesaNumber] = useState("");
-  const [oficioNumber, setOficioNumber] = useState("");
-  const [oficioHtml, setOficioHtml] = useState("");
-  const [oficioCss, setOficioCss] = useState("");
-  const [showEditor, setShowEditor] = useState(false);
-  const [isLoadingTemplate, setIsLoadingTemplate] = useState(true);
-  const [isSending, setIsSending] = useState(false);
-
-  const onCancelRef = useRef(onCancel);
-  const toastRef = useRef(toast);
-  const oficioNumberRef = useRef(oficioNumber);
-
-  useEffect(() => {
-    onCancelRef.current = onCancel;
-    toastRef.current = toast;
-    oficioNumberRef.current = oficioNumber;
+  const {
+    toast,
+    oficioNumber,
+    setOficioNumber,
+    oficioHtml,
+    setOficioHtml,
+    oficioCss,
+    showEditor,
+    setShowEditor,
+    isLoadingTemplate,
+    isSending,
+    setIsSending,
+  } = useOficioTemplateDraft({
+    targetId: requestId,
+    fetchTemplate: getOficioOpinionTemplate,
+    loadErrorMessage: "No se pudo cargar la plantilla del oficio.",
+    onCancel,
   });
-
-  useEffect(() => {
-    let cancelled = false;
-    getOficioOpinionTemplate(requestId)
-      .then((data) => {
-        if (cancelled) return;
-        const payload = data as { html?: string; css?: string };
-        const html = payload.html ?? "";
-        setOficioHtml(applyOficioNumberToBody(html, oficioNumberRef.current));
-        setOficioCss(payload.css ?? "");
-      })
-      .catch(() => {
-        if (cancelled) return;
-        toastRef.current.error("No se pudo cargar la plantilla del oficio.");
-        onCancelRef.current();
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingTemplate(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [requestId]);
 
   const handleSubmit = async () => {
     if (!oficioHtml || !oficioHtml.trim()) {

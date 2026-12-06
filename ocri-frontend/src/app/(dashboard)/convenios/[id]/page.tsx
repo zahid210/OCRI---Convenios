@@ -1,15 +1,12 @@
 'use client';
-// noinspection DuplicatedCode
 
-import { useCallback, useEffect, useRef, useState, use } from 'react';
+import { use } from 'react';
 import { useRouter } from 'next/navigation';
-import { getAdendas, getDeliverables, getProcessStatus } from '@/lib/api';
 import {
     AlertTriangle,
     ArrowLeft,
     Loader2,
 } from 'lucide-react';
-import { Adenda, Deliverable, ProcessStatusResponse } from '@/types/agreements';
 import { useUser } from '@/components/user-provider';
 import { canManage } from '@/lib/auth';
 import Stage1Propuesta from '@/components/agreements/process/Stage1Propuesta';
@@ -17,7 +14,7 @@ import Stage2Registro from '@/components/agreements/process/Stage2Registro';
 import Stage3Seguimiento from '@/components/agreements/process/Stage3Seguimiento';
 import AgreementHeader from '@/components/agreements/process/AgreementHeader';
 import InformacionConvenioCard from '@/components/agreements/process/InformacionConvenioCard';
-import { ProcessDetail } from '@/components/agreements/process/shared';
+import { useAgreementProcessDetail } from '@/components/agreements/process/useAgreementProcessDetail';
 
 const ETAPA2_STATUSES = [
     'ENVIADO_A_RECTORADO',
@@ -42,73 +39,22 @@ export default function ConvenioDetailPage({
     const user = useUser();
     const manage = canManage(user);
 
-    // id de convenio inválido (no numérico): no disparar /process/NaN/status
-    const hasValidId = Number.isInteger(agreementId) && agreementId > 0;
-
-    const [status, setStatus] = useState<ProcessDetail | null>(null);
-    const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
-    const [adendas, setAdendas] = useState<Adenda[]>([]);
-    const [isLoadingDeliverables, setIsLoadingDeliverables] = useState(false);
-    const hasLoadedDeliverablesRef = useRef(false);
-    const requestSeqRef = useRef(0);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
+    const {
+        hasValidId,
+        status,
+        deliverables,
+        adendas,
+        isLoading,
+        isLoadingDeliverables,
+        error,
+        loadData,
+    } = useAgreementProcessDetail(
+        agreementId,
+        'Error al cargar datos del convenio',
+    );
 
     const backHref = '/convenios';
     const backLabel = 'Directorio de Convenios';
-
-    const loadData = useCallback(async () => {
-        const seq = ++requestSeqRef.current;
-        try {
-            setError(null);
-            const data = (await getProcessStatus(agreementId)) as ProcessStatusResponse;
-            if (seq !== requestSeqRef.current) return;
-            setStatus(data as unknown as ProcessDetail);
-
-            const needsDeliverables = ETAPA3_STATUSES.includes(
-                data.agreement.process_status,
-            );
-            if (needsDeliverables) {
-                if (!hasLoadedDeliverablesRef.current) {
-                    setIsLoadingDeliverables(true);
-                }
-                const [list, adendaList] = await Promise.all([
-                    getDeliverables(agreementId),
-                    getAdendas(agreementId),
-                ]);
-                if (seq !== requestSeqRef.current) return;
-                setDeliverables(list as Deliverable[]);
-                setAdendas(adendaList as Adenda[]);
-                hasLoadedDeliverablesRef.current = true;
-            } else {
-                setDeliverables([]);
-                setAdendas([]);
-                hasLoadedDeliverablesRef.current = false;
-            }
-        } catch (err: unknown) {
-            if (seq !== requestSeqRef.current) return;
-            const message =
-                err instanceof Error ? err.message : 'Error al cargar datos del convenio';
-            setError(message);
-        } finally {
-            if (seq === requestSeqRef.current) {
-                setIsLoading(false);
-                setIsLoadingDeliverables(false);
-            }
-        }
-    }, [agreementId]);
-
-    useEffect(() => {
-        if (!hasValidId) return;
-        hasLoadedDeliverablesRef.current = false;
-        const t = setTimeout(() => {
-            setDeliverables([]);
-            setAdendas([]);
-            setIsLoading(true);
-            void loadData();
-        }, 0);
-        return () => clearTimeout(t);
-    }, [loadData, hasValidId]);
 
     if (!hasValidId) {
         return (

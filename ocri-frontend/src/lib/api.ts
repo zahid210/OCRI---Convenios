@@ -140,31 +140,6 @@ export function getDocumentUrl(docId: number): string {
 }
 
 /**
- * Descarga los bytes de un documento del repositorio protegido por su id. La
- * cookie httpOnly viaja sola y el proxy la convierte en `Authorization`.
- * Devuelve un Blob o lanza error.
- */
-export async function fetchDocumentBlob(docId: number): Promise<Blob> {
-  let response: Response;
-  try {
-    response = await fetch(getDocumentUrl(docId));
-  } catch {
-    throw new Error(
-      "Error de red al descargar el documento. Verifique su conexión.",
-    );
-  }
-
-  if (!response.ok) {
-    if (response.status === 401) {
-      return handleUnauthorizedRedirect();
-    }
-    throw new Error(`No se pudo obtener el archivo (HTTP ${response.status}).`);
-  }
-
-  return response.blob();
-}
-
-/**
  * Abre un documento del repositorio en una pestaña nueva como vista previa.
  * Los bytes se obtienen con la cookie httpOnly (el proxy la convierte en header
  * `Authorization`) y el backend los sirve con Content-Disposition:inline, por

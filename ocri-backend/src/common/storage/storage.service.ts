@@ -260,41 +260,6 @@ export class StorageService implements OnModuleInit {
   }
 
   /**
-   * Lista todas las rutas relativas existentes bajo un subdirectorio `relDir`.
-   */
-  async listRel(relDir: string): Promise<string[]> {
-    const c = this.cfg();
-    const cleanDir = relDir.split('/').filter(Boolean).join('/');
-    const fullPrefix = `${this.keyFor(cleanDir)}/`;
-    const rootStrip = c.prefix ? `${c.prefix}/` : '';
-    const keys: string[] = [];
-    let continuationToken: string | undefined;
-
-    do {
-      const resp = await this.s3().send(
-        new ListObjectsV2Command({
-          Bucket: c.bucket,
-          Prefix: fullPrefix,
-          ContinuationToken: continuationToken,
-        }),
-      );
-      for (const obj of resp.Contents ?? []) {
-        if (!obj.Key) continue;
-        const rel =
-          rootStrip && obj.Key.startsWith(rootStrip)
-            ? obj.Key.slice(rootStrip.length)
-            : obj.Key;
-        keys.push(rel);
-      }
-      continuationToken = resp.IsTruncated
-        ? resp.NextContinuationToken
-        : undefined;
-    } while (continuationToken);
-
-    return keys;
-  }
-
-  /**
    * Elimina todos los objetos (incluidos marcadores de carpeta si existieran)
    * bajo `relDir` para que el prefijo/carpeta virtual desaparezca por completo
    * del bucket S3/OBS.
