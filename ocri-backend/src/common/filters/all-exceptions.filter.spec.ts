@@ -19,10 +19,11 @@ describe('AllExceptionsFilter', () => {
     return { host, status, json };
   };
 
-  const prismaError = (code: string) =>
+  const prismaError = (code: string, meta?: Record<string, unknown>) =>
     new Prisma.PrismaClientKnownRequestError(`Prisma ${code}`, {
       code,
       clientVersion: '7.10.1',
+      meta,
     });
 
   beforeEach(() => {
@@ -98,6 +99,73 @@ describe('AllExceptionsFilter', () => {
       message:
         'La operación en la base de datos excedió el tiempo de espera. Intente nuevamente.',
     });
+  });
+
+  it('mapea P2002 en institutions_name_key a 409 Conflict con mensaje específico', () => {
+    const { host, status, json } = makeHost('POST', '/api/institutions');
+    filter.catch(
+      prismaError('P2002', {
+        modelName: 'institutions',
+        driverAdapterError: {
+          cause: { constraint: { index: 'institutions_name_key' } },
+        },
+      }),
+      host,
+    );
+
+    expect(status).toHaveBeenCalledWith(HttpStatus.CONFLICT);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: HttpStatus.CONFLICT,
+      error: 'Conflict',
+      message: 'Ya existe una institución registrada con ese nombre.',
+    });
+  });
+
+  it('mapea violaciones CHECK de MariaDB (P2039 / 4025) a 400 Bad Request con mensajes de dominio', () => {
+    const cases: Array<[string, string]> = [
+      [
+        'agreements_dates_check',
+        'La fecha de fin no puede ser anterior a la fecha de inicio.',
+      ],
+      [
+        'adendas_correlative_check',
+        'El correlativo de la adenda debe ser mayor a cero.',
+      ],
+      [
+        'deliverables_version_check',
+        'La versión del entregable debe ser al menos 1.',
+      ],
+      [
+        'documents_owner_exclusivity_check',
+        'Un documento de entregable no puede asociarse simultáneamente a una opinión o adenda.',
+      ],
+      [
+        'other_custom_check',
+        'Los datos enviados incumplen una regla de integridad de la base de datos.',
+      ],
+    ];
+
+    for (const [constraintName, expectedMessage] of cases) {
+      const { host, status, json } = makeHost('POST', '/api/test');
+      filter.catch(
+        prismaError('P2039', {
+          driverAdapterError: {
+            cause: {
+              originalCode: '4025',
+              originalMessage: `CONSTRAINT \`${constraintName}\` failed for \`ocri\`.\`t\``,
+            },
+          },
+        }),
+        host,
+      );
+
+      expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+      expect(json).toHaveBeenCalledWith({
+        statusCode: HttpStatus.BAD_REQUEST,
+        error: 'Bad Request',
+        message: expectedMessage,
+      });
+    }
   });
 
   it('devuelve 500 genérico para códigos Prisma no mapeados u otros errores', () => {

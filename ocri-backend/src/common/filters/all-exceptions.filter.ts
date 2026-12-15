@@ -84,7 +84,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
-      const mapped = this.mapPrismaError(exception.code, method);
+      const mapped = this.mapPrismaError(exception, method);
       if (mapped) {
         return mapped;
       }
@@ -101,17 +101,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 
   private mapPrismaError(
-    code: string,
+    exception: Prisma.PrismaClientKnownRequestError,
     method?: string,
   ): { status: number; body: ErrorBody } | null {
-    switch (code) {
+    switch (exception.code) {
       case 'P2002':
         return {
           status: HttpStatus.CONFLICT,
           body: {
             statusCode: HttpStatus.CONFLICT,
             error: 'Conflict',
-            message: 'Ya existe un registro con el mismo valor único.',
+            message: this.uniqueViolationMessage(exception),
           },
         };
       case 'P2003':
@@ -134,6 +134,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
             message: 'La referencia indicada no existe o no es válida.',
           },
         };
+      case 'P2004':
+      case 'P2039': {
+        const checkMessage = this.checkConstraintMessage(exception);
+        if (!checkMessage) return null;
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          body: {
+            statusCode: HttpStatus.BAD_REQUEST,
+            error: 'Bad Request',
+            message: checkMessage,
+          },
+        };
+      }
       case 'P2025':
         return {
           status: HttpStatus.NOT_FOUND,
@@ -156,6 +169,73 @@ export class AllExceptionsFilter implements ExceptionFilter {
       default:
         return null;
     }
+  }
+
+  private uniqueViolationMessage(
+    exception: Prisma.PrismaClientKnownRequestError,
+  ): string {
+    const meta = exception.meta as
+      | {
+          modelName?: string;
+          target?: string | string[];
+          driverAdapterError?: {
+            cause?: { constraint?: { index?: string } };
+          };
+        }
+      | undefined;
+    const indexName = meta?.driverAdapterError?.cause?.constraint?.index ?? '';
+    const target = Array.isArray(meta?.target)
+      ? meta.target.join(',')
+      : (meta?.target ?? '');
+
+    if (
+      indexName === 'institutions_name_key' ||
+      target.includes('institutions_name_key') ||
+      meta?.modelName === 'institutions'
+    ) {
+      return 'Ya existe una institución registrada con ese nombre.';
+    }
+    return 'Ya existe un registro con el mismo valor único.';
+  }
+
+  private checkConstraintMessage(
+    exception: Prisma.PrismaClientKnownRequestError,
+  ): string | null {
+    const meta = exception.meta as
+      | {
+          driverAdapterError?: {
+            cause?: {
+              originalCode?: string | number;
+              code?: string | number;
+              originalMessage?: string;
+              message?: string;
+            };
+          };
+        }
+      | undefined;
+    const cause = meta?.driverAdapterError?.cause;
+    const dbCode = String(cause?.originalCode ?? cause?.code ?? '');
+    const rawText = `${cause?.originalMessage ?? cause?.message ?? ''} ${exception.message}`;
+
+    const isMariaDbCheckFailure =
+      dbCode === '4025' || /CONSTRAINT\s+`?[\w-]+`?\s+failed/i.test(rawText);
+    if (!isMariaDbCheckFailure) {
+      return null;
+    }
+
+    if (rawText.includes('agreements_dates_check')) {
+      return 'La fecha de fin no puede ser anterior a la fecha de inicio.';
+    }
+    if (rawText.includes('adendas_correlative_check')) {
+      return 'El correlativo de la adenda debe ser mayor a cero.';
+    }
+    if (rawText.includes('deliverables_version_check')) {
+      return 'La versión del entregable debe ser al menos 1.';
+    }
+    if (rawText.includes('documents_owner_exclusivity_check')) {
+      return 'Un documento de entregable no puede asociarse simultáneamente a una opinión o adenda.';
+    }
+    return 'Los datos enviados incumplen una regla de integridad de la base de datos.';
   }
 
   private describe(exception: unknown): string {

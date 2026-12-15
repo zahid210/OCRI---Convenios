@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -136,13 +137,26 @@ export class InstitutionsService {
 
     const finalType = this.categorizeType(nameUpper, dto.type);
 
-    const created = await this.prisma.institutions.create({
-      data: {
-        name: nameUpper,
-        country: dto.country.trim().toUpperCase(),
-        type: finalType,
-      },
-    });
+    let created: Awaited<ReturnType<typeof this.prisma.institutions.create>>;
+    try {
+      created = await this.prisma.institutions.create({
+        data: {
+          name: nameUpper,
+          country: dto.country.trim().toUpperCase(),
+          type: finalType,
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          `Ya existe una institución registrada con el nombre "${nameUpper}".`,
+        );
+      }
+      throw error;
+    }
 
     await this.audit.record({
       entity: 'institutions',
@@ -381,15 +395,28 @@ export class InstitutionsService {
 
     const finalType = this.categorizeType(name, inputType);
 
-    const updated = await this.prisma.institutions.update({
-      where: { id },
-      data: {
-        name,
-        country,
-        type: finalType,
-        updated_at: new Date(),
-      },
-    });
+    let updated: Awaited<ReturnType<typeof this.prisma.institutions.update>>;
+    try {
+      updated = await this.prisma.institutions.update({
+        where: { id },
+        data: {
+          name,
+          country,
+          type: finalType,
+          updated_at: new Date(),
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          `Ya existe una institución registrada con el nombre "${name}".`,
+        );
+      }
+      throw error;
+    }
 
     // Traza campo a campo: el `type` se normaliza en silencio (categorizeType),
     // así que la auditoría deja constancia del valor real guardado.
