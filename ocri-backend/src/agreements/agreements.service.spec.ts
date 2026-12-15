@@ -79,12 +79,16 @@ describe('AgreementsService · getExpirationTracking (confinamiento B6-9)', () =
   });
 });
 
-describe('AgreementsService · creación de propuesta sin código (Etapa 1 en propuestas/)', () => {
+describe('AgreementsService · creación atómica de propuesta sin código (Etapa 1 en propuestas/)', () => {
   let service: AgreementsService;
   let createdData: Record<string, unknown> | undefined;
   let putUnique: jest.Mock;
   let removeRel: jest.Mock;
-  let deleteAgreement: jest.Mock;
+  let txAgreementCreate: jest.Mock;
+  let txDocTypesFindMany: jest.Mock;
+  let txDocsCreateMany: jest.Mock;
+  let txEventsCreate: jest.Mock;
+  let transactionMock: jest.Mock;
 
   beforeEach(async () => {
     createdData = undefined;
@@ -92,45 +96,43 @@ describe('AgreementsService · creación de propuesta sin código (Etapa 1 en pr
       Promise.resolve(`${dir}/${filename}`),
     );
     removeRel = jest.fn(() => Promise.resolve());
-    deleteAgreement = jest.fn(() => Promise.resolve({ id: 10n }));
+    txAgreementCreate = jest.fn((args: { data: Record<string, unknown> }) => {
+      createdData = args.data;
+      return Promise.resolve({
+        id: 10n,
+        created_at: new Date('2026-06-15T10:00:00Z'),
+        ...args.data,
+      });
+    });
+    txDocTypesFindMany = jest.fn(() =>
+      Promise.resolve([
+        { id: 1n, code: 'DICTAMEN', name: 'Dictamen' },
+        {
+          id: 2n,
+          code: 'DOCUMENTO_DE_ORIGEN',
+          name: 'Documento de Origen',
+        },
+      ]),
+    );
+    txDocsCreateMany = jest.fn(() => Promise.resolve({ count: 1 }));
+    txEventsCreate = jest.fn(() => Promise.resolve({ id: 1n }));
 
     const tx = {
-      document_types: {
-        findMany: jest.fn(() =>
-          Promise.resolve([
-            { id: 1n, code: 'DICTAMEN', name: 'Dictamen' },
-            {
-              id: 2n,
-              code: 'DOCUMENTO_DE_ORIGEN',
-              name: 'Documento de Origen',
-            },
-          ]),
-        ),
-      },
-      documents: {
-        createMany: jest.fn(() => Promise.resolve({ count: 1 })),
-      },
-      process_events: {
-        create: jest.fn(() => Promise.resolve({ id: 1n })),
-      },
+      agreements: { create: txAgreementCreate },
+      document_types: { findMany: txDocTypesFindMany },
+      documents: { createMany: txDocsCreateMany },
+      process_events: { create: txEventsCreate },
     };
+
+    transactionMock = jest.fn(
+      (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
+    );
 
     const prisma = {
       agreements: {
         findFirst: jest.fn(() => Promise.resolve(null)),
-        create: jest.fn((args: { data: Record<string, unknown> }) => {
-          createdData = args.data;
-          return Promise.resolve({
-            id: 10n,
-            created_at: new Date('2026-06-15T10:00:00Z'),
-            ...args.data,
-          });
-        }),
-        delete: deleteAgreement,
       },
-      $transaction: jest.fn(
-        (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
-      ),
+      $transaction: transactionMock,
     };
 
     const module = await Test.createTestingModule({
@@ -147,10 +149,18 @@ describe('AgreementsService · creación de propuesta sin código (Etapa 1 en pr
     service = module.get(AgreementsService);
   });
 
-  it('crea la propuesta con tramite_code = null y guarda el dictamen en propuestas/{año}/propuesta-{id}/', async () => {
+  it('sube a prefijo temporal en S3 y crea agreement + documents + process_events en UNA sola transacción', async () => {
     const fakePdf = {
       originalname: 'dictamen.pdf',
       buffer: Buffer.from('%PDF-1.4 test'),
+    };
+    const orig1 = {
+      originalname: 'oficio-1.pdf',
+      buffer: Buffer.from('%PDF-1.4 o1'),
+    };
+    const orig2 = {
+      originalname: 'oficio-2.pdf',
+      buffer: Buffer.from('%PDF-1.4 o2'),
     };
 
     await service.create(
@@ -159,19 +169,28 @@ describe('AgreementsService · creación de propuesta sin código (Etapa 1 en pr
         institution_id: 1,
         agreement_type_id: 1,
       },
-      { dictamen: [fakePdf] },
+      { dictamen: [fakePdf], documentos_origen: [orig1, orig2] },
     );
 
     expect(createdData?.tramite_code).toBeNull();
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    expect(txAgreementCreate).toHaveBeenCalledTimes(1);
+    expect(txDocTypesFindMany).toHaveBeenCalledTimes(1);
+    expect(txDocsCreateMany).toHaveBeenCalledTimes(1);
+    expect(txEventsCreate).toHaveBeenCalledTimes(1);
+    const firstDir = (putUnique.mock.calls[0] as [string])[0];
+    expect(firstDir).toMatch(/^propuestas\/\d{4}\/tmp-[0-9a-f-]+$/);
     expect(putUnique).toHaveBeenCalledWith(
-      'propuestas/2026/propuesta-10',
+      firstDir,
       'dictamen.pdf',
       fakePdf.buffer,
     );
   });
 
-  it('revierte la propuesta creada si falla la subida a S3', async () => {
-    putUnique.mockRejectedValueOnce(new Error('S3 offline'));
+  it('si falla la subida a S3, nunca abre transacción ni deja propuesta ni archivos huérfanos', async () => {
+    putUnique
+      .mockResolvedValueOnce('propuestas/2026/tmp-abc/dictamen.pdf')
+      .mockRejectedValueOnce(new Error('S3 offline'));
 
     await expect(
       service.create(
@@ -187,11 +206,47 @@ describe('AgreementsService · creación de propuesta sin código (Etapa 1 en pr
               buffer: Buffer.from('%PDF-1.4 test'),
             },
           ],
+          documentos_origen: [
+            {
+              originalname: 'anexo.pdf',
+              buffer: Buffer.from('%PDF-1.4 anexo'),
+            },
+          ],
         },
       ),
     ).rejects.toThrow('S3 offline');
 
-    expect(deleteAgreement).toHaveBeenCalledWith({ where: { id: 10n } });
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(removeRel).toHaveBeenCalledWith(
+      'propuestas/2026/tmp-abc/dictamen.pdf',
+    );
+  });
+
+  it('si falla la transacción de BD, purga los archivos subidos al prefijo temporal', async () => {
+    putUnique.mockResolvedValueOnce('propuestas/2026/tmp-xyz/dictamen.pdf');
+    txDocsCreateMany.mockRejectedValueOnce(new Error('DB deadlock'));
+
+    await expect(
+      service.create(
+        {
+          title: 'Propuesta con fallo TX',
+          institution_id: 1,
+          agreement_type_id: 1,
+        },
+        {
+          dictamen: [
+            {
+              originalname: 'dictamen.pdf',
+              buffer: Buffer.from('%PDF-1.4 test'),
+            },
+          ],
+        },
+      ),
+    ).rejects.toThrow('DB deadlock');
+
+    expect(removeRel).toHaveBeenCalledWith(
+      'propuestas/2026/tmp-xyz/dictamen.pdf',
+    );
   });
 });
 

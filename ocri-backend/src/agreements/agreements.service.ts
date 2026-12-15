@@ -7,11 +7,13 @@ import {
   Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditActor, AuditService } from '../audit/audit.service';
 import {
   UploadFile,
+  currentLimaYear,
   DOC_TYPE_EXTENSIONS,
   normalizeAgreementCode,
   normalizeUploadName,
@@ -162,45 +164,9 @@ export class AgreementsService {
     // La propuesta nace SIN código (tramite_code = null, resolution_number = null):
     // el código oficial del convenio se establece recién en Etapa 2 al registrarlo
     // formalmente, evitando que una propuesta rechazada bloquee un código único.
-    let agr: Prisma.agreementsGetPayload<{ include: typeof agreementIncludes }>;
-    try {
-      agr = await this.prisma.agreements.create({
-        data: {
-          tramite_code: null,
-          title: dto.title.trim().toUpperCase(),
-          name: dto.name?.trim() || null,
-          applicant_name: dto.applicant_name?.trim() || null,
-          applicant_email: dto.applicant_email?.trim() || null,
-          applicant_unit: dto.applicant_unit?.trim() || null,
-          rectorate_oficio_number: dto.rectorate_oficio_number?.trim() || null,
-          resolution_number: null,
-          start_date: startDate ? toUtcDateOnly(startDate) : null,
-          end_date: endDate ? toUtcDateOnly(endDate) : null,
-          observations: dto.observations?.trim() || null,
-          process_status: 'RECEPCIONADA',
-          validity_status: 'PENDIENTE',
-          stage: 'ETAPA_1_PROPUESTA',
-          institutions: { connect: { id: BigInt(dto.institution_id) } },
-          agreement_types: { connect: { id: BigInt(dto.agreement_type_id) } },
-        },
-        include: agreementIncludes,
-      });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError) {
-        if (error.code === 'P2002') {
-          throw new ConflictException(
-            'El código de resolución ya está registrado en otro convenio.',
-          );
-        }
-        if (error.code === 'P2025') {
-          throw new NotFoundException(
-            'La institución o tipo de convenio seleccionado no existe.',
-          );
-        }
-      }
-      throw error;
-    }
-
+    // Los archivos se suben primero a un prefijo temporal único en S3 y luego
+    // UNA única transacción crea `agreements` + `documents` + `process_events`,
+    // eliminando cualquier posibilidad de propuesta huérfana si algo falla.
     const docSpecs: Array<{
       file?: UploadFile;
       code: string;
@@ -219,7 +185,10 @@ export class AgreementsService {
       })),
     ];
 
+    const tempProposalDir = `propuestas/${currentLimaYear(now)}/tmp-${randomUUID()}`;
     const uploadedPaths: string[] = [];
+    let agr: Prisma.agreementsGetPayload<{ include: typeof agreementIncludes }>;
+
     try {
       for (const spec of docSpecs) {
         if (!spec.file) continue;
@@ -227,8 +196,8 @@ export class AgreementsService {
           this.storage,
           spec.file,
           null,
-          agr.created_at ?? now,
-          { agreementId: agr.id },
+          now,
+          { customDir: tempProposalDir },
         );
         uploadedPaths.push(spec.relPath);
       }
@@ -238,63 +207,97 @@ export class AgreementsService {
           Boolean(spec.file && spec.relPath),
       );
 
-      await this.prisma.$transaction(async (tx) => {
-        if (readySpecs.length > 0) {
-          const uniqueCodes = [...new Set(readySpecs.map((s) => s.code))];
-          const docTypes = await tx.document_types.findMany({
-            where: { code: { in: uniqueCodes } },
-            select: { id: true, code: true, name: true },
+      agr = await this.prisma.$transaction(
+        async (tx) => {
+          const created = await tx.agreements.create({
+            data: {
+              tramite_code: null,
+              title: dto.title.trim().toUpperCase(),
+              name: dto.name?.trim() || null,
+              applicant_name: dto.applicant_name?.trim() || null,
+              applicant_email: dto.applicant_email?.trim() || null,
+              applicant_unit: dto.applicant_unit?.trim() || null,
+              rectorate_oficio_number:
+                dto.rectorate_oficio_number?.trim() || null,
+              resolution_number: null,
+              start_date: startDate ? toUtcDateOnly(startDate) : null,
+              end_date: endDate ? toUtcDateOnly(endDate) : null,
+              observations: dto.observations?.trim() || null,
+              process_status: 'RECEPCIONADA',
+              validity_status: 'PENDIENTE',
+              stage: 'ETAPA_1_PROPUESTA',
+              institutions: { connect: { id: BigInt(dto.institution_id) } },
+              agreement_types: {
+                connect: { id: BigInt(dto.agreement_type_id) },
+              },
+            },
+            include: agreementIncludes,
           });
-          const docTypeByCode = new Map(docTypes.map((dt) => [dt.code, dt]));
 
-          await tx.documents.createMany({
-            data: readySpecs.map((spec) => {
-              const docType = docTypeByCode.get(spec.code);
-              return this.buildDocumentData(agr.id, spec.file, {
-                name: docType?.name ?? spec.fallbackName,
-                filePath: spec.relPath,
-                documentTypeId: docType?.id ?? null,
-                direction: 'ENTRADA',
-                stage: 'ETAPA_1_PROPUESTA',
-                uploadedById: actor?.id ?? null,
-              });
-            }),
-          });
-        }
+          if (readySpecs.length > 0) {
+            const uniqueCodes = [...new Set(readySpecs.map((s) => s.code))];
+            const docTypes = await tx.document_types.findMany({
+              where: { code: { in: uniqueCodes } },
+              select: { id: true, code: true, name: true },
+            });
+            const docTypeByCode = new Map(docTypes.map((dt) => [dt.code, dt]));
 
-        await tx.process_events.create({
-          data: {
-            agreement_id: agr.id,
-            event_type: 'SOLICITUD_RECEPCIONADA',
-            description: `OCRI recibió de Rectorado la solicitud de propuesta de convenio${dto.rectorate_oficio_number ? ` (Dictamen ${dto.rectorate_oficio_number})` : ''}. Inicia evaluación técnica.`,
-            actor_user_id: actor?.id != null ? BigInt(actor.id) : null,
-            to_value: 'RECEPCIONADA',
-            stage: 'ETAPA_1_PROPUESTA',
-            metadata: JSON.parse(
-              JSON.stringify({
-                applicant_name: dto.applicant_name ?? null,
-                has_dictamen: Boolean(files?.dictamen?.[0]),
-                documentos_origen_count: files?.documentos_origen?.length ?? 0,
+            await tx.documents.createMany({
+              data: readySpecs.map((spec) => {
+                const docType = docTypeByCode.get(spec.code);
+                return this.buildDocumentData(created.id, spec.file, {
+                  name: docType?.name ?? spec.fallbackName,
+                  filePath: spec.relPath,
+                  documentTypeId: docType?.id ?? null,
+                  direction: 'ENTRADA',
+                  stage: 'ETAPA_1_PROPUESTA',
+                  uploadedById: actor?.id ?? null,
+                });
               }),
-            ) as Prisma.InputJsonValue,
-            occurred_at: now,
-          },
-        });
-      });
+            });
+          }
+
+          await tx.process_events.create({
+            data: {
+              agreement_id: created.id,
+              event_type: 'SOLICITUD_RECEPCIONADA',
+              description: `OCRI recibió de Rectorado la solicitud de propuesta de convenio${dto.rectorate_oficio_number ? ` (Dictamen ${dto.rectorate_oficio_number})` : ''}. Inicia evaluación técnica.`,
+              actor_user_id: actor?.id != null ? BigInt(actor.id) : null,
+              to_value: 'RECEPCIONADA',
+              stage: 'ETAPA_1_PROPUESTA',
+              metadata: JSON.parse(
+                JSON.stringify({
+                  applicant_name: dto.applicant_name ?? null,
+                  has_dictamen: Boolean(files?.dictamen?.[0]),
+                  documentos_origen_count:
+                    files?.documentos_origen?.length ?? 0,
+                }),
+              ) as Prisma.InputJsonValue,
+              occurred_at: now,
+            },
+          });
+
+          return created;
+        },
+        { maxWait: 10_000, timeout: 30_000 },
+      );
     } catch (error) {
-      // Compensación ante fallo de S3 o de BD: purgar objetos ya subidos y
-      // revertir la propuesta creada para no dejar huérfanos.
-      for (const relPath of uploadedPaths) {
-        try {
-          await this.storage.removeRel(relPath);
-        } catch {
-          // best-effort
-        }
+      // Limpieza best-effort de los objetos subidos al prefijo temporal si falla
+      // la subida o la transacción; la BD revierte automáticamente el acuerdo.
+      if (uploadedPaths.length > 0) {
+        await this.purgeFiles(uploadedPaths);
       }
-      try {
-        await this.prisma.agreements.delete({ where: { id: agr.id } });
-      } catch {
-        // best-effort
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002') {
+          throw new ConflictException(
+            'El código de resolución ya está registrado en otro convenio.',
+          );
+        }
+        if (error.code === 'P2025') {
+          throw new NotFoundException(
+            'La institución o tipo de convenio seleccionado no existe.',
+          );
+        }
       }
       throw error;
     }

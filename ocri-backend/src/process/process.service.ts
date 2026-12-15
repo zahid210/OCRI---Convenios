@@ -3197,29 +3197,51 @@ export class ProcessService {
       where: { agreement_id: BigInt(agreementId) },
       select: { id: true, file_path: true },
     });
+    // Soporta tanto el prefijo histórico `propuestas/{año}/propuesta-{id}/`
+    // como el prefijo temporal `propuestas/{año}/tmp-{uuid}/` de creación atómica.
     const proposalRe = new RegExp(
-      `^(propuestas/\\d{4}/propuesta-${String(agreement.id)})/`,
+      `^(propuestas/\\d{4}/(?:propuesta-${String(agreement.id)}|tmp-[a-f0-9-]+))/`,
     );
-    const detectedPrefix = existingDocsForPrefix
-      .map((d) => d.file_path.match(proposalRe)?.[1])
-      .find((p): p is string => Boolean(p));
-    const oldProposalDir =
-      detectedPrefix ?? proposalDir(agreement.id, agreement.created_at);
-    const prefixWithSlash = `${oldProposalDir}/`;
-    const shouldRelocateProposal = oldProposalDir !== targetDir;
-    const movedDocs: Array<{ id: bigint; oldPath: string; newPath: string }> =
-      [];
+    const detectedDirs = new Set<string>();
+    for (const doc of existingDocsForPrefix) {
+      const match = doc.file_path.match(proposalRe)?.[1];
+      if (match && match !== targetDir) {
+        detectedDirs.add(match);
+      }
+    }
+    const defaultProposalDir = proposalDir(agreement.id, agreement.created_at);
+    if (detectedDirs.size === 0 && defaultProposalDir !== targetDir) {
+      detectedDirs.add(defaultProposalDir);
+    }
+    const oldProposalDirs = [...detectedDirs];
+    const shouldRelocateProposal = oldProposalDirs.length > 0;
+    const movedDocs: Array<{
+      id: bigint;
+      oldPath: string;
+      newPath: string;
+      oldPrefixWithSlash: string;
+    }> = [];
 
     if (shouldRelocateProposal) {
-      const docsInProposalDir = existingDocsForPrefix.filter((d) =>
-        d.file_path.startsWith(prefixWithSlash),
-      );
-
-      const plannedMoves = docsInProposalDir.map((doc) => ({
-        id: doc.id,
-        oldPath: doc.file_path,
-        newPath: `${targetDir}/${doc.file_path.slice(prefixWithSlash.length)}`,
-      }));
+      const plannedMoves: Array<{
+        id: bigint;
+        oldPath: string;
+        newPath: string;
+        oldPrefixWithSlash: string;
+      }> = [];
+      for (const doc of existingDocsForPrefix) {
+        const matchedDir = oldProposalDirs.find((dir) =>
+          doc.file_path.startsWith(`${dir}/`),
+        );
+        if (!matchedDir) continue;
+        const oldPrefixWithSlash = `${matchedDir}/`;
+        plannedMoves.push({
+          id: doc.id,
+          oldPath: doc.file_path,
+          newPath: `${targetDir}/${doc.file_path.slice(oldPrefixWithSlash.length)}`,
+          oldPrefixWithSlash,
+        });
+      }
 
       if (typeof this.storage.exists === 'function') {
         for (const item of plannedMoves) {
@@ -3316,7 +3338,9 @@ export class ProcessService {
             where: {
               agreement_id: BigInt(agreementId),
               id: { notIn: movedDocs.map((d) => d.id) },
-              file_path: { startsWith: prefixWithSlash },
+              OR: oldProposalDirs.map((dir) => ({
+                file_path: { startsWith: `${dir}/` },
+              })),
             },
           });
           if (unmovedCount > 0) {
@@ -3327,15 +3351,22 @@ export class ProcessService {
         }
 
         if (movedDocs.length > 0) {
-          const movedIds = movedDocs.map((d) => d.id);
           const targetPrefixWithSlash = `${targetDir}/`;
-          await tx.$executeRaw`
-            UPDATE documents
-            SET file_path = CONCAT(${targetPrefixWithSlash}, SUBSTRING(file_path, ${prefixWithSlash.length + 1})),
-                updated_at = ${now}
-            WHERE agreement_id = ${BigInt(agreementId)}
-              AND id IN (${Prisma.join(movedIds)})
-          `;
+          const groupedByPrefix = new Map<string, bigint[]>();
+          for (const moved of movedDocs) {
+            const list = groupedByPrefix.get(moved.oldPrefixWithSlash) ?? [];
+            list.push(moved.id);
+            groupedByPrefix.set(moved.oldPrefixWithSlash, list);
+          }
+          for (const [oldPrefix, movedIds] of groupedByPrefix.entries()) {
+            await tx.$executeRaw`
+              UPDATE documents
+              SET file_path = CONCAT(${targetPrefixWithSlash}, SUBSTRING(file_path, ${oldPrefix.length + 1})),
+                  updated_at = ${now}
+              WHERE agreement_id = ${BigInt(agreementId)}
+                AND id IN (${Prisma.join(movedIds)})
+            `;
+          }
         }
 
         priorSignedDocs = await tx.documents.findMany({
@@ -3458,35 +3489,40 @@ export class ProcessService {
       }
     }
 
-    // Tras el commit exitoso, purgar todo el prefijo `propuestas/{año}/propuesta-{id}/`
+    // Tras el commit exitoso, purgar cada prefijo `propuestas/{año}/.../`
     // solo si no queda ningún documento apuntando a esa carpeta; de lo contrario,
     // eliminar únicamente los objetos movidos individualmente.
     if (shouldRelocateProposal) {
-      const remainingAtOldPrefix = await this.prisma.documents.count({
-        where: {
-          agreement_id: BigInt(agreementId),
-          file_path: { startsWith: prefixWithSlash },
-        },
-      });
-      if (
-        remainingAtOldPrefix === 0 &&
-        typeof this.storage.removePrefix === 'function'
-      ) {
-        try {
-          await this.storage.removePrefix(oldProposalDir);
-        } catch (err) {
-          this.logger?.warn?.(
-            `No se pudo purgar la carpeta de propuesta ${oldProposalDir}: ${err}`,
-          );
-        }
-      } else {
-        for (const moved of movedDocs) {
+      for (const oldDir of oldProposalDirs) {
+        const oldPrefixWithSlash = `${oldDir}/`;
+        const remainingAtOldPrefix = await this.prisma.documents.count({
+          where: {
+            agreement_id: BigInt(agreementId),
+            file_path: { startsWith: oldPrefixWithSlash },
+          },
+        });
+        if (
+          remainingAtOldPrefix === 0 &&
+          typeof this.storage.removePrefix === 'function'
+        ) {
           try {
-            await this.storage.removeRel(moved.oldPath);
+            await this.storage.removePrefix(oldDir);
           } catch (err) {
             this.logger?.warn?.(
-              `No se pudo eliminar el objeto antiguo ${moved.oldPath}: ${err}`,
+              `No se pudo purgar la carpeta de propuesta ${oldDir}: ${err}`,
             );
+          }
+        } else {
+          for (const moved of movedDocs.filter(
+            (m) => m.oldPrefixWithSlash === oldPrefixWithSlash,
+          )) {
+            try {
+              await this.storage.removeRel(moved.oldPath);
+            } catch (err) {
+              this.logger?.warn?.(
+                `No se pudo eliminar el objeto antiguo ${moved.oldPath}: ${err}`,
+              );
+            }
           }
         }
       }
