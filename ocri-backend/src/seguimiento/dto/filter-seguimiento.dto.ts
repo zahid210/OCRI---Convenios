@@ -17,7 +17,7 @@ export class FilterSeguimientoDto {
   @Type(() => Number)
   @IsInt({ message: 'page debe ser un número entero' })
   @Min(1)
-  @Max(10000)
+  @Max(500)
   page?: number;
 
   @IsOptional()

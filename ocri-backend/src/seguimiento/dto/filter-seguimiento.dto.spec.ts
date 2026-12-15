@@ -34,4 +34,10 @@ describe('FilterSeguimientoDto', () => {
     })) as FilterSeguimientoDto;
     expect(value.process_status).toBe('EN_SEGUIMIENTO');
   });
+
+  it('acota page al máximo defensivo de 500', async () => {
+    const ok = (await transform({ page: '500' })) as FilterSeguimientoDto;
+    expect(ok.page).toBe(500);
+    await expect(transform({ page: '501' })).rejects.toThrow();
+  });
 });

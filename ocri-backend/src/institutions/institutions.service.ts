@@ -161,9 +161,16 @@ export class InstitutionsService {
   }
 
   async findAll(filter: FilterInstitutionsDto, role?: string) {
-    const { search, page = 1, limit = 12, per_page } = filter;
-    const take = Number(per_page || limit);
-    const skip = (Number(page) - 1) * take;
+    const { search, limit = 12, per_page } = filter;
+    const page = Math.min(
+      500,
+      Math.max(1, Math.trunc(Number(filter.page)) || 1),
+    );
+    const take = Math.min(
+      100,
+      Math.max(1, Math.trunc(Number(per_page || limit)) || 12),
+    );
+    const skip = (page - 1) * take;
 
     const where: Prisma.institutionsWhereInput = {};
 

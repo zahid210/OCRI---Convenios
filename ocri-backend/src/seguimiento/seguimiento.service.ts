@@ -205,8 +205,14 @@ export class SeguimientoService {
   }
 
   async findAll(filter: FilterSeguimientoDto, role?: string) {
-    const page = Number(filter.page) || 1;
-    const perPage = Number(filter.per_page) || 10;
+    const page = Math.min(
+      500,
+      Math.max(1, Math.trunc(Number(filter.page)) || 1),
+    );
+    const perPage = Math.min(
+      100,
+      Math.max(1, Math.trunc(Number(filter.per_page)) || 10),
+    );
 
     const where = this.buildWhere(filter, role);
 

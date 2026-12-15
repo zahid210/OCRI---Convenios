@@ -29,4 +29,10 @@ describe('FilterAgreementsDto', () => {
   it('rechaza parámetros inesperados', async () => {
     await expect(transform({ bogus: '1' })).rejects.toThrow();
   });
+
+  it('acota page al máximo defensivo de 500', async () => {
+    const ok = (await transform({ page: '500' })) as FilterAgreementsDto;
+    expect(ok.page).toBe(500);
+    await expect(transform({ page: '501' })).rejects.toThrow();
+  });
 });

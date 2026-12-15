@@ -294,8 +294,14 @@ export class AgreementsService {
   // ─── Consultas ─────────────────────────────────────────────────────────────
 
   async findAll(filters: FilterAgreementsDto, role?: string) {
-    const page = Number(filters.page) || 1;
-    const perPage = Number(filters.per_page) || 10;
+    const page = Math.min(
+      500,
+      Math.max(1, Math.trunc(Number(filters.page)) || 1),
+    );
+    const perPage = Math.min(
+      100,
+      Math.max(1, Math.trunc(Number(filters.per_page)) || 10),
+    );
     const skip = (page - 1) * perPage;
 
     const where: Prisma.agreementsWhereInput = {};
