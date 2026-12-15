@@ -163,11 +163,14 @@ export class SeedDataService implements OnApplicationBootstrap {
       },
     ];
 
-    await this.prisma.$transaction(async (tx) => {
-      for (const seed of seeds) {
-        await this.insert(seed, tx);
-      }
-    });
+    await this.prisma.$transaction(
+      async (tx) => {
+        for (const seed of seeds) {
+          await this.insert(seed, tx);
+        }
+      },
+      { maxWait: 15_000, timeout: 60_000 },
+    );
 
     await this.syncExpiredAgreements();
 
