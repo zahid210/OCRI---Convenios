@@ -8,6 +8,18 @@ services:
   db:
     image: mariadb:10.11
     restart: unless-stopped
+    command:
+      - --innodb-buffer-pool-size=512M
+      - --slow-query-log=1
+      - --long-query-time=0.5
+      - --performance-schema=ON
+      - --userstat=ON
+      - --tmp-table-size=64M
+      - --max-heap-table-size=64M
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --wait-timeout=600
+      - --default-time-zone=+00:00
     environment:
       MARIADB_DATABASE: ${DB_NAME:-ocri}
       MARIADB_USER: ${DB_USER:-ocri}
