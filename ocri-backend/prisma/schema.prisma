@@ -237,12 +237,13 @@ model agreements {
   @@index([end_date], map: "agreements_end_date_index")
   @@index([institution_id], map: "agreements_institution_id_foreign")
   @@index([start_date], map: "agreements_start_date_index")
-  @@index([process_status])
-  @@index([validity_status])
   @@index([stage])
   @@index([validity_status, end_date])
   @@index([process_status, end_date])
   @@index([registered_at])
+  @@index([process_status, registered_at, id])
+  @@index([institution_id, process_status])
+  @@index([validity_status, process_status, end_date])
 }
 
 // Responsables del convenio registrados durante el registro (E2); destinatarios
@@ -292,25 +293,26 @@ model documents {
 
   @@index([document_type_id])
   @@index([opinion_request_id])
-  @@index([deliverable_id])
   @@index([adenda_id])
   @@index([uploaded_by_id], map: "documents_uploaded_by_id_fkey")
   @@index([agreement_id, stage])
   @@index([deliverable_id, direction])
   @@index([agreement_id, document_type_id])
+  @@index([agreement_id, created_at])
+  @@index([opinion_request_id, document_type_id])
 }
 
 // ─── E1 / E3: Solicitudes de opinión a dependencias ─────────────────────────
-// NOTA DE ESQUEMA: La migración `20261205000000_audit_wave1_hardening` define en MariaDB
-// la columna generada `adenda_key BIGINT UNSIGNED GENERATED ALWAYS AS (COALESCE(adenda_id, 0)) STORED`
-// y el índice `UNIQUE opinion_requests_unique_scope (agreement_id, dependencia_id, stage, adenda_key)`.
-// Al ejecutar `prisma migrate dev` en el futuro, NO eliminar esa columna ni ese índice del SQL generado.
+// `adenda_key` es una columna generada en MariaDB (`GENERATED ALWAYS AS (COALESCE(adenda_id, 0)) STORED`,
+// creada en `20261205000000_audit_wave1_hardening`) declarada aquí para mantener `schema.prisma`
+// sincronizado con la BD real y su índice único `opinion_requests_unique_scope`. Nunca se escribe desde la app.
 
 model opinion_requests {
   id             BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
   agreement_id   BigInt                 @db.UnsignedBigInt
   dependencia_id BigInt                 @db.UnsignedBigInt
   adenda_id      BigInt?                @db.UnsignedBigInt
+  adenda_key     BigInt?                @db.UnsignedBigInt
   stage          process_stage          @default(ETAPA_1_PROPUESTA)
   status         opinion_request_status @default(GENERADA)
 
@@ -333,7 +335,7 @@ model opinion_requests {
   process_events process_events[]
 
   @@unique([adenda_id, dependencia_id])
-  @@index([agreement_id, dependencia_id, stage])
+  @@unique([agreement_id, dependencia_id, stage, adenda_key], map: "opinion_requests_unique_scope")
   @@index([agreement_id, stage, status])
   @@index([response_date])
   @@index([status, due_at])
@@ -412,6 +414,7 @@ model deliverables {
   @@index([agreement_id, type])
   @@index([agreement_id, status])
   @@index([status])
+  @@index([agreement_id, type, requested_at])
 }
 
 model deliverable_observations {
@@ -426,6 +429,7 @@ model deliverable_observations {
 
   @@index([deliverable_id])
   @@index([created_by_id], map: "deliverable_observations_created_by_id_fkey")
+  @@index([deliverable_id, created_at])
 }
 
 // ─── E3: Adendas al convenio durante el seguimiento ─────────────────────────
@@ -444,7 +448,7 @@ model adendas {
   requested_at       DateTime      @default(now()) @db.Timestamp(0)
   registered_at      DateTime?     @db.Timestamp(0)
   created_at         DateTime      @default(now()) @db.Timestamp(0)
-  updated_at         DateTime      @updatedAt @db.Timestamp(0)
+  updated_at         DateTime      @default(now()) @updatedAt @db.Timestamp(0)
 
   agreements       agreements         @relation(fields: [agreement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   opinion_requests opinion_requests[]
