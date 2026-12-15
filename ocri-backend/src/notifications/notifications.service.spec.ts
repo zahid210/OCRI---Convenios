@@ -17,7 +17,7 @@ describe('NotificationsService', () => {
   let ackKeys: string[] = [];
 
   const prisma = {
-    agreements: { findMany: jest.fn() },
+    agreements: { findMany: jest.fn(), count: jest.fn() },
     notification_acknowledgements: {
       findMany: jest.fn(),
       createMany: jest.fn(),
@@ -100,6 +100,8 @@ describe('NotificationsService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     ackKeys = [];
+
+    prisma.agreements.count.mockResolvedValue(0);
 
     // Persistencia en memoria: createMany/deleteMany actualizan ackKeys para
     // que findAll vea lo ya reconocido (como el @unique en la BD).
@@ -385,6 +387,63 @@ describe('NotificationsService', () => {
       const r = await service.readAll(7, 'viewer');
 
       expect(r).toEqual({ pending: 0 });
+    });
+  });
+
+  describe('acotación SQL y filtro explícito de Etapa 1 (C2)', () => {
+    const llamadasFull = () =>
+      prisma.agreements.findMany.mock.calls as Array<
+        [
+          {
+            where: Record<string, unknown>;
+            select?: Record<string, unknown>;
+            orderBy?: unknown;
+            take?: number;
+          },
+        ]
+      >;
+
+    it('acota queryExpired con orden descendente y calcula total exacto con count()', async () => {
+      const top25 = Array.from({ length: 25 }, (_, i) =>
+        convenio(i + 1, { end_date: enDias(-(i + 1)) }),
+      );
+      mockQueries([convenio(99, { end_date: enDias(20) })], top25, []);
+      prisma.agreements.count.mockResolvedValue(286);
+
+      const r = await service.findAll(7, 'admin');
+
+      const vencidosCall = llamadasFull().find(([a]) => a.where.OR)?.[0];
+      expect(vencidosCall?.orderBy).toEqual([
+        { end_date: 'desc' },
+        { id: 'asc' },
+      ]);
+      expect(vencidosCall?.take).toBe(25);
+      expect(prisma.agreements.count).toHaveBeenCalledTimes(1);
+      expect(r.total).toBe(287);
+      expect(r.items).toHaveLength(25);
+    });
+
+    it('filtra queryWithOpinions a ETAPA_1_PROPUESTA sin adendas y con LIMIT', async () => {
+      mockQueries([], [], []);
+
+      await service.findAll(7, 'admin');
+
+      const opinionesCall = llamadasFull().find(
+        ([a]) => a.where.opinion_requests,
+      )?.[0];
+      expect(opinionesCall?.take).toBe(100);
+      expect(opinionesCall?.where.opinion_requests).toMatchObject({
+        some: {
+          stage: 'ETAPA_1_PROPUESTA',
+          adenda_id: null,
+        },
+      });
+      expect(opinionesCall?.select?.opinion_requests).toMatchObject({
+        where: {
+          stage: 'ETAPA_1_PROPUESTA',
+          adenda_id: null,
+        },
+      });
     });
   });
 });

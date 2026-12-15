@@ -24,6 +24,11 @@ export interface NotificationItem {
   dias_restantes?: number | null;
 }
 
+const MAX_ITEMS = 25;
+const MAX_EXPIRED_TAKE = 500;
+const MAX_EXPIRING_TAKE = 500;
+const MAX_OPINIONS_TAKE = 100;
+
 @Injectable()
 export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -56,25 +61,37 @@ export class NotificationsService {
     // Confinamiento de lectura por rol (Fase 5 · H5.2): el `viewer` no debe
     // recibir avisos derivados de convenios en etapas internas.
     const restricted = isRestrictedRole(role);
-    // Cargas en paralelo: notificaciones derivadas + claves ya reconocidas.
-    const [expiring, expired, withOpinions, ackRows] = await Promise.all([
-      this.queryExpiring(restricted),
-      this.queryExpired(restricted),
-      this.queryWithOpinions(restricted),
-      this.loadAcknowledgedKeys(userId),
-    ]);
+    const acknowledged = await this.loadAcknowledgedKeys(userId);
 
-    const acknowledged = ackRows; // Set de claves leídas para este usuario.
+    // Pedimos solo los vencidos necesarios para llenar los 25 ítems visibles
+    // incluso descontando claves ya leídas; si hay más vencidos en BD, el total
+    // exacto se obtiene con un `count()` liviano sin transferir filas extra.
+    let expiredAckCount = 0;
+    for (const key of acknowledged) {
+      if (key.startsWith('expired-')) expiredAckCount++;
+    }
+    const expiredTake = Math.min(MAX_EXPIRED_TAKE, MAX_ITEMS + expiredAckCount);
+
+    // Cargas en paralelo: notificaciones derivadas acotadas con LIMIT.
+    const [expiring, expired, withOpinions] = await Promise.all([
+      this.queryExpiring(restricted, MAX_EXPIRING_TAKE),
+      this.queryExpired(restricted, expiredTake),
+      this.queryWithOpinions(restricted, MAX_OPINIONS_TAKE),
+    ]);
 
     const now = this.startOfToday();
     const items: NotificationItem[] = [];
+    let ackedExpiredInWindow = 0;
 
     for (const a of expired) {
       const endIso = a.end_date
         ? a.end_date.toISOString().slice(0, 10)
         : 'none';
       const key = `expired-${a.id}-${endIso}`;
-      if (acknowledged.has(key)) continue;
+      if (acknowledged.has(key)) {
+        ackedExpiredInWindow++;
+        continue;
+      }
       items.push({
         id: key,
         type: 'expired',
@@ -176,9 +193,21 @@ export class NotificationsService {
       return (a.title ?? '').localeCompare(b.title ?? '');
     });
 
-    const MAX_ITEMS = 25;
+    let extraExpiredCount = 0;
+    if (expired.length === expiredTake) {
+      const totalExpiredInDb = await this.countExpired(restricted);
+      const ackedBeyondWindow = Math.max(
+        0,
+        expiredAckCount - ackedExpiredInWindow,
+      );
+      extraExpiredCount = Math.max(
+        0,
+        totalExpiredInDb - expired.length - ackedBeyondWindow,
+      );
+    }
+
     return serializeBigInt({
-      total: items.length,
+      total: items.length + extraExpiredCount,
       items: items.slice(0, MAX_ITEMS),
     });
   }
@@ -348,7 +377,7 @@ export class NotificationsService {
     };
   }
 
-  private queryExpiring(restricted = false) {
+  private queryExpiring(restricted = false, take = MAX_EXPIRING_TAKE) {
     const now = this.startOfToday();
     const warningDate = new Date(now);
     warningDate.setUTCDate(warningDate.getUTCDate() + EXPIRATION_WARNING_DAYS);
@@ -365,23 +394,28 @@ export class NotificationsService {
         resolution_number: true,
         end_date: true,
       },
-      orderBy: { end_date: 'asc' },
+      orderBy: [{ end_date: 'asc' }, { id: 'asc' }],
+      take,
     });
   }
 
-  private queryExpired(restricted = false) {
+  private expiredWhere(restricted: boolean): Prisma.agreementsWhereInput {
     const now = this.startOfToday();
+    return {
+      ...this.conventionStatusWhere(restricted),
+      OR: [
+        { validity_status: 'VENCIDO' },
+        {
+          validity_status: 'VIGENTE',
+          end_date: { lt: now },
+        },
+      ],
+    };
+  }
+
+  private queryExpired(restricted = false, take = MAX_EXPIRED_TAKE) {
     return this.prisma.agreements.findMany({
-      where: {
-        ...this.conventionStatusWhere(restricted),
-        OR: [
-          { validity_status: 'VENCIDO' },
-          {
-            validity_status: 'VIGENTE',
-            end_date: { lt: now },
-          },
-        ],
-      },
+      where: this.expiredWhere(restricted),
       select: {
         id: true,
         tramite_code: true,
@@ -389,11 +423,18 @@ export class NotificationsService {
         resolution_number: true,
         end_date: true,
       },
-      orderBy: { end_date: 'asc' },
+      orderBy: [{ end_date: 'desc' }, { id: 'asc' }],
+      take,
     });
   }
 
-  private queryWithOpinions(restricted = false) {
+  private async countExpired(restricted = false): Promise<number> {
+    return this.prisma.agreements.count({
+      where: this.expiredWhere(restricted),
+    });
+  }
+
+  private queryWithOpinions(restricted = false, take = MAX_OPINIONS_TAKE) {
     const inFlight: ProcessStatus[] = [
       'RECEPCIONADA',
       'OPINIONES_EN_CURSO',
@@ -405,16 +446,19 @@ export class NotificationsService {
       ? (restrictStatusList({ in: inFlight }) as ProcessStatus[])
       : inFlight;
     if (statuses.length === 0) return [];
+    const pendingStage1OpinionWhere: Prisma.opinion_requestsWhereInput = {
+      stage: 'ETAPA_1_PROPUESTA',
+      adenda_id: null,
+      OR: [
+        { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
+        { status: 'VALIDADA', response_date: null },
+      ],
+    };
     return this.prisma.agreements.findMany({
       where: {
         process_status: { in: statuses },
         opinion_requests: {
-          some: {
-            OR: [
-              { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
-              { status: 'VALIDADA', response_date: null },
-            ],
-          },
+          some: pendingStage1OpinionWhere,
         },
       },
       select: {
@@ -423,12 +467,7 @@ export class NotificationsService {
         title: true,
         resolution_number: true,
         opinion_requests: {
-          where: {
-            OR: [
-              { status: { notIn: ['VALIDADA', 'CANCELADA'] } },
-              { status: 'VALIDADA', response_date: null },
-            ],
-          },
+          where: pendingStage1OpinionWhere,
           select: {
             status: true,
             response_date: true,
@@ -437,6 +476,8 @@ export class NotificationsService {
           },
         },
       },
+      orderBy: { id: 'desc' },
+      take,
     });
   }
 }
