@@ -2763,9 +2763,14 @@ export class ProcessService {
             }
           : {}),
       },
-      orderBy: { occurred_at: 'asc' },
+      orderBy: [{ occurred_at: 'desc' }, { id: 'desc' }],
       take: 200,
     });
+
+    // Se consultan los 200 más recientes en orden descendente y se invierten
+    // para mantener el orden cronológico ascendente esperado por la UI sin
+    // truncar los eventos recientes.
+    events.reverse();
 
     const safeEvents = restricted
       ? events.map((ev) => sanitizeEventForViewer(ev))

@@ -161,3 +161,67 @@ describe('ProcessService · avance a OPINIONES_COMPLETAS', () => {
     ).rejects.toThrow('CANCELADA');
   });
 });
+
+describe('ProcessService · getProcessEvents conserva los 200 más recientes', () => {
+  let service: ProcessService;
+  let findMany: jest.Mock<Promise<unknown[]>, [Record<string, unknown>]>;
+
+  beforeEach(async () => {
+    findMany = jest.fn((...args: [Record<string, unknown>]) => {
+      void args;
+      return Promise.resolve([
+        {
+          id: 3n,
+          event_type: 'CONVENIO_PUBLICADO',
+          occurred_at: new Date('2026-06-03T10:00:00Z'),
+        },
+        {
+          id: 2n,
+          event_type: 'CONVENIO_REGISTRADO',
+          occurred_at: new Date('2026-06-02T10:00:00Z'),
+        },
+        {
+          id: 1n,
+          event_type: 'CONVENIO_SUSCRITO',
+          occurred_at: new Date('2026-06-01T10:00:00Z'),
+        },
+      ]);
+    });
+
+    const prisma = {
+      agreements: {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ id: 1n, process_status: 'PUBLICADO' }),
+        ),
+      },
+      process_events: { findMany },
+    };
+
+    const module = await Test.createTestingModule({
+      providers: [
+        ProcessService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AppConfigService, useValue: {} },
+        { provide: PdfMergerService, useValue: {} },
+        { provide: StorageService, useValue: {} },
+      ],
+    }).compile();
+
+    service = module.get(ProcessService);
+  });
+
+  it('consulta en orden descendente con take=200 y devuelve en orden cronológico ascendente', async () => {
+    const events = (await service.getProcessEvents(
+      1,
+      'admin',
+    )) as unknown as Array<{
+      id: number;
+      event_type: string;
+    }>;
+
+    const args = findMany.mock.calls[0][0];
+    expect(args.orderBy).toEqual([{ occurred_at: 'desc' }, { id: 'desc' }]);
+    expect(args.take).toBe(200);
+    expect(events.map((e) => e.id)).toEqual([1, 2, 3]);
+  });
+});
