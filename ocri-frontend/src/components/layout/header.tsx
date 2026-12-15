@@ -38,58 +38,55 @@ export function Header() {
     };
 
     return (
-        <header className="sticky top-0 z-30 flex h-18 items-center gap-2 sm:gap-4 border-b border-gray-200 bg-white px-3 sm:px-6">
-
-            {/* Menú Móvil (Sincronizado con el estilo del Sidebar) */}
-            <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-                <SheetTrigger className={cn(buttonVariants({ variant: "outline", size: "icon" }), "shrink-0 md:hidden rounded-none border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:text-primary-hover transition-colors")}>
-                    <Menu className="h-5 w-5" />
-                    <span className="sr-only">Toggle navigation menu</span>
-                </SheetTrigger>
-                <SheetContent side="left" className="flex w-[85vw] max-w-72 flex-col bg-primary-hover text-white border-r border-primary-ink p-0 rounded-none shadow-lg">
-                    <div className="flex h-18 items-center gap-3 px-6 border-b border-primary-ink bg-primary-active">
-                        <div className="flex h-10 w-10 items-center justify-center bg-white text-primary-hover font-bold text-sm">
-                            OC
+        <header className="sticky top-0 z-30 flex h-18 items-center justify-between gap-3 sm:gap-6 border-b border-gray-200 bg-white px-3 sm:px-6">
+            {/* Izquierda: Menú Móvil + Buscador */}
+            <div className="flex flex-1 min-w-0 items-center gap-3">
+                <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+                    <SheetTrigger className={cn(buttonVariants({ variant: "outline", size: "icon" }), "shrink-0 md:hidden rounded-none border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:text-primary-hover transition-colors")}>
+                        <Menu className="h-5 w-5" />
+                        <span className="sr-only">Toggle navigation menu</span>
+                    </SheetTrigger>
+                    <SheetContent side="left" className="flex w-[85vw] max-w-72 flex-col bg-primary-hover text-white border-r border-primary-ink p-0 rounded-none shadow-lg">
+                        <div className="flex h-18 items-center gap-3 px-6 border-b border-primary-ink bg-primary-active">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-white text-primary-hover font-bold text-sm">
+                                OC
+                            </div>
+                            <div className="flex flex-col min-w-0">
+                                <span className="font-bold tracking-tight text-white text-sm truncate">OCRI - UNCP</span>
+                                <span className="text-[10px] text-gray-300 font-medium uppercase tracking-wider truncate">
+                                    Oficina de Relaciones Interinstitucionales
+                                </span>
+                            </div>
                         </div>
-                        <div className="flex flex-col">
-                            <span className="font-bold tracking-tight text-white text-sm">OCRI - UNCP</span>
-                            <span className="text-[10px] text-gray-300 font-medium uppercase tracking-wider">
-                                Oficina de Relaciones Interinstitucionales
-                            </span>
+                        <div className="flex-1 overflow-auto py-6">
+                            <NavTree onNavigate={() => setMobileNavOpen(false)} />
                         </div>
-                    </div>
-                    <div className="flex-1 overflow-auto py-6">
-                        <NavTree onNavigate={() => setMobileNavOpen(false)} />
-                    </div>
-                </SheetContent>
-            </Sheet>
+                    </SheetContent>
+                </Sheet>
 
-            {/* Buscador Estilo Escritorio */}
-            <div className="w-full hidden sm:flex items-center relative">
-                <HeaderSearch />
+                {/* Buscador Estilo Escritorio */}
+                <div className="hidden sm:flex w-full max-w-lg items-center relative">
+                    <HeaderSearch />
+                </div>
             </div>
 
-            <div className="w-full flex-1" />
-
-            <div className="flex items-center gap-3">
-                {/* Notificaciones */}
+            {/* Derecha: Notificaciones + Perfil (ancho fijo, nunca se aplasta) */}
+            <div className="flex shrink-0 items-center gap-3">
                 <HeaderNotifications />
-                <div className="h-6 w-[1px] bg-gray-200 mx-1" />
+                <div className="h-6 w-px bg-gray-200 shrink-0" />
 
-                {/* Menú de Usuario */}
                 <DropdownMenu>
-                    <DropdownMenuTrigger className="flex items-center gap-3 rounded-none focus:outline-none p-1 transition-colors group border border-transparent">
-                        {/* Avatar en círculo */}
-                        <Avatar className="h-10 w-10 rounded-full border border-gray-200 shadow-sm">
+                    <DropdownMenuTrigger className="flex shrink-0 items-center gap-2.5 rounded-none focus:outline-none py-1 px-1.5 hover:bg-gray-50 transition-colors group border border-transparent cursor-pointer">
+                        <Avatar size="lg" className="size-10 shrink-0 rounded-full border border-gray-200 shadow-sm">
                             <AvatarFallback className="bg-primary-hover text-white font-bold rounded-full text-sm">
                                 OC
                             </AvatarFallback>
                         </Avatar>
-                        <div className="hidden lg:flex flex-col text-left pr-3">
+                        <div className="hidden lg:flex flex-col text-left leading-tight whitespace-nowrap pr-1">
                             <span className="text-xs font-bold text-gray-800 group-hover:text-primary-hover transition-colors">
                                 {currentUser?.name || 'OCRI - UNCP'}
                             </span>
-                            <span className="text-[10px] text-gray-500 font-medium">
+                            <span className="text-[11px] text-gray-500 font-medium">
                                 Oficina OCRI
                             </span>
                         </div>
