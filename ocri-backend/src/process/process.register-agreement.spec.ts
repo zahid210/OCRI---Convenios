@@ -14,6 +14,7 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
   let removeRel: jest.Mock;
   let removePrefix: jest.Mock;
   let docUpdate: jest.Mock;
+  let docCount: jest.Mock;
   let agreementUpdate: jest.Mock;
   let txFindFirst: jest.Mock;
 
@@ -49,6 +50,7 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     removeRel = jest.fn(() => Promise.resolve());
     removePrefix = jest.fn(() => Promise.resolve());
     docUpdate = jest.fn(() => Promise.resolve({}));
+    docCount = jest.fn(() => Promise.resolve(0));
     agreementUpdate = jest.fn(() => Promise.resolve(baseAgreement));
     txFindFirst = jest.fn(() => Promise.resolve(null));
 
@@ -89,7 +91,7 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       },
       documents: {
         findMany: jest.fn(() => Promise.resolve(proposalDocs)),
-        count: jest.fn(() => Promise.resolve(0)),
+        count: docCount,
       },
       $transaction: jest.fn(
         (fn: (t: typeof tx) => Promise<unknown>): Promise<unknown> => fn(tx),
@@ -168,8 +170,14 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     expect(agreementUpdateCalls[0][0].data.tramite_code).toBe('007-2026');
     expect(agreementUpdateCalls[0][0].data.resolution_number).toBe('007-2026');
 
-    // 4. Purga la carpeta completa de la propuesta en S3 mediante removePrefix
-    //    (evita doble borrado cuando removePrefix está disponible)
+    // 4. Verifica que la comprobación de documentos restantes filtre por agreement_id
+    //    (usa índice en vez de full scan) y purga la carpeta de la propuesta
+    expect(docCount).toHaveBeenCalledWith({
+      where: {
+        agreement_id: 42n,
+        file_path: { startsWith: 'propuestas/2026/propuesta-42/' },
+      },
+    });
     expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/propuesta-42');
   });
 

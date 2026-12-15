@@ -3377,7 +3377,10 @@ export class ProcessService {
     // eliminar únicamente los objetos movidos individualmente.
     if (shouldRelocateProposal) {
       const remainingAtOldPrefix = await this.prisma.documents.count({
-        where: { file_path: { startsWith: prefixWithSlash } },
+        where: {
+          agreement_id: BigInt(agreementId),
+          file_path: { startsWith: prefixWithSlash },
+        },
       });
       if (
         remainingAtOldPrefix === 0 &&
