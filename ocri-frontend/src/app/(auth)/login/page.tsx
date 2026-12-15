@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type SyntheticEvent } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { fetchApi } from '@/lib/api';
 import { roleHome } from '@/lib/auth';
@@ -155,9 +156,14 @@ export default function LoginPage() {
             <div className="relative z-10 w-full max-w-md bg-white p-6 sm:p-10 shadow-2xl border border-gray-100 rounded-none">
                 {/* Cabecera / Branding */}
                 <div className="space-y-3 text-center mb-8">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center bg-primary-hover text-white font-bold text-base shadow-md">
-                        OC
-                    </div>
+                    <Image
+                        src="/logo-ocri.png"
+                        alt="Logo OCRI - UNCP"
+                        width={64}
+                        height={64}
+                        className="mx-auto h-16 w-16 object-contain"
+                        priority
+                    />
                     <div>
                         <h1 className="text-xl font-bold tracking-tight text-gray-900">
                             OCRI - UNCP
@@ -186,48 +192,31 @@ export default function LoginPage() {
                 ) : (
                     <div className="space-y-5">
                         {showMicrosoft && (
-                            <div className="space-y-3">
-                                <a
-                                    href="/api/auth/microsoft/login"
-                                    onClick={() => {
-                                        setError(null);
-                                        setRedirectingMicrosoft(true);
-                                    }}
-                                    aria-disabled={redirectingMicrosoft}
-                                    className={`w-full h-11 rounded-none font-medium bg-primary-hover hover:bg-primary-active text-white border border-primary-hover transition-colors duration-150 flex items-center justify-center gap-3 text-xs cursor-pointer ${
-                                        redirectingMicrosoft
-                                            ? 'pointer-events-none opacity-80'
-                                            : ''
-                                    }`}
-                                >
-                                    {redirectingMicrosoft ? (
-                                        <>
-                                            <Loader2 className="h-4 w-4 animate-spin" />
-                                            <span>Redirigiendo a Microsoft...</span>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <span className="bg-white p-1 flex items-center justify-center">
-                                                <MicrosoftMark />
-                                            </span>
-                                            <span>
-                                                Iniciar sesión con Microsoft (Correo UNCP)
-                                            </span>
-                                        </>
-                                    )}
-                                </a>
-
-                                {!showLocal && (
-                                    <p className="text-[11px] text-center text-gray-500 leading-relaxed">
-                                        Acceso exclusivo con la cuenta institucional oficial de la
-                                        Oficina de Cooperación y Relaciones Internacionales:{' '}
-                                        <span className="font-medium text-gray-700 break-all">
-                                            cooperacionyrelacionesinternacionales@uncp.edu.pe
-                                        </span>
-                                        .
-                                    </p>
+                            <a
+                                href="/api/auth/microsoft/login"
+                                onClick={() => {
+                                    setError(null);
+                                    setRedirectingMicrosoft(true);
+                                }}
+                                aria-disabled={redirectingMicrosoft}
+                                className={`w-full h-11 rounded-none font-medium bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 hover:border-gray-400 transition-colors duration-150 flex items-center justify-center gap-3 text-xs cursor-pointer ${
+                                    redirectingMicrosoft
+                                        ? 'pointer-events-none opacity-80'
+                                        : ''
+                                }`}
+                            >
+                                {redirectingMicrosoft ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 animate-spin text-gray-600" />
+                                        <span>Redirigiendo a Microsoft...</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <MicrosoftMark />
+                                        <span>Iniciar sesión con Microsoft</span>
+                                    </>
                                 )}
-                            </div>
+                            </a>
                         )}
 
                         {showMicrosoft && showLocal && (

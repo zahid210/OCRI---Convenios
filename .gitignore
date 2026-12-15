@@ -19,11 +19,9 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# PDFs transaccionales subidos por los convenios (se generan por cada trámite)
-# Se ignoran los archivos sueltos de uploads/, pero se conservan versionados
-# los templates y sus assets (logos y plantilla del oficio).
-ocri-backend/uploads/*
-!ocri-backend/uploads/templates/
+# Carpeta local heredada (todos los documentos viven en S3/OBS; las plantillas
+# viven versionadas en ocri-backend/templates/).
+ocri-backend/uploads/
 
 # Volcados y respaldos de base de datos (nunca versionar dumps con datos sensibles;
 # solo se versionan las migraciones de esquema de Prisma).

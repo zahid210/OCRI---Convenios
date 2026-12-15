@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import { Menu, LogOut } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import {
@@ -12,7 +13,7 @@ import {
     DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Avatar } from '@/components/ui/avatar';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useUser } from '@/components/user-provider';
@@ -48,8 +49,15 @@ export function Header() {
                     </SheetTrigger>
                     <SheetContent side="left" className="flex w-[85vw] max-w-72 flex-col bg-primary-hover text-white border-r border-primary-ink p-0 rounded-none shadow-lg">
                         <div className="flex h-18 items-center gap-3 px-6 border-b border-primary-ink bg-primary-active">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-white text-primary-hover font-bold text-sm">
-                                OC
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white p-0.5 shadow-sm overflow-hidden">
+                                <Image
+                                    src="/logo-ocri.png"
+                                    alt="Logo OCRI"
+                                    width={40}
+                                    height={40}
+                                    className="size-full object-contain"
+                                    priority
+                                />
                             </div>
                             <div className="flex flex-col min-w-0">
                                 <span className="font-bold tracking-tight text-white text-sm truncate">OCRI - UNCP</span>
@@ -65,7 +73,7 @@ export function Header() {
                 </Sheet>
 
                 {/* Buscador Estilo Escritorio */}
-                <div className="hidden sm:flex w-full max-w-lg items-center relative">
+                <div className="hidden sm:flex flex-1 min-w-0 items-center relative">
                     <HeaderSearch />
                 </div>
             </div>
@@ -77,17 +85,22 @@ export function Header() {
 
                 <DropdownMenu>
                     <DropdownMenuTrigger className="flex shrink-0 items-center gap-2.5 rounded-none focus:outline-none py-1 px-1.5 hover:bg-gray-50 transition-colors group border border-transparent cursor-pointer">
-                        <Avatar size="lg" className="size-10 shrink-0 rounded-full border border-gray-200 shadow-sm">
-                            <AvatarFallback className="bg-primary-hover text-white font-bold rounded-full text-sm">
-                                OC
-                            </AvatarFallback>
+                        <Avatar size="lg" className="size-10 shrink-0 rounded-full bg-white border border-gray-200 shadow-sm overflow-hidden p-0.5">
+                            <Image
+                                src="/logo-ocri.png"
+                                alt="Logo OCRI"
+                                width={40}
+                                height={40}
+                                className="size-full object-contain"
+                                priority
+                            />
                         </Avatar>
                         <div className="hidden lg:flex flex-col text-left leading-tight whitespace-nowrap pr-1">
                             <span className="text-xs font-bold text-gray-800 group-hover:text-primary-hover transition-colors">
-                                {currentUser?.name || 'OCRI - UNCP'}
+                                OCRI
                             </span>
                             <span className="text-[11px] text-gray-500 font-medium">
-                                Oficina OCRI
+                                UNCP
                             </span>
                         </div>
                     </DropdownMenuTrigger>

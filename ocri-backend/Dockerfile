@@ -46,7 +46,7 @@ COPY --chown=node:node --from=builder /app/dist ./dist
 COPY --chown=node:node --from=builder /app/prisma ./prisma
 COPY --chown=node:node --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --chown=node:node --from=builder /app/docker ./docker
-COPY --chown=node:node --from=builder /app/uploads/templates ./uploads/templates
+COPY --chown=node:node --from=builder /app/templates ./templates
 
 # Defensa extra: si el checkout fue en Windows con autocrlf, el entrypoint llega
 # con CRLF y `/bin/sh` no lo puede ejecutar ("exec ...: no such file or

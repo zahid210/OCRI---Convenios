@@ -375,7 +375,7 @@ export class PdfMergerService {
    * Carpeta donde el usuario copia manualmente los recursos gráficos del
    * oficio: logos institucionales (fondo transparente), firma y sello.
    */
-  private readonly assetsDir = path.resolve('uploads/templates/assets');
+  private readonly assetsDir = path.resolve('templates/assets');
 
   /** Nombres de archivo esperados en `assets/` (PNG con fondo transparente). */
   private readonly assets = {
@@ -399,7 +399,7 @@ export class PdfMergerService {
   private readonly assetCache = new Map<string, string>();
 
   /**
-   * Lee un recurso gráfico de `uploads/templates/assets/` y lo devuelve como
+   * Lee un recurso gráfico de `templates/assets/` y lo devuelve como
    * `data:` URI (base64) redimensionado a `ASSET_MAX_WIDTH` px para no inflar
    * el HTML/PDF (los PNG originales pesan cientos de KB). Si el archivo no
    * existe o no es un PNG válido, devuelve una cadena vacía / el archivo tal
@@ -483,15 +483,13 @@ export class PdfMergerService {
 
   /**
    * Lee la plantilla HTML del oficio de solicitud de opinión que se encuentra
-   * en la carpeta de plantillas del backend (`uploads/templates/`). La
+   * en la carpeta de plantillas del backend (`templates/`). La
    * plantilla aporta los estilos y el contenedor A4 (`{{CUERPO}}`) donde se
    * inserta el documento editable completo que llega del frontend.
    * Si el archivo no existe se usa una plantilla mínima de respaldo.
    */
   private async readOficioOpinionTemplate(): Promise<string> {
-    const templatePath = path.resolve(
-      'uploads/templates/plantilla-html-css.html',
-    );
+    const templatePath = path.resolve('templates/plantilla-html-css.html');
     try {
       return await fs.readFile(templatePath, 'utf-8');
     } catch {

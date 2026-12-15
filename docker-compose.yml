@@ -72,7 +72,7 @@ services:
     # Sin volumen de uploads: los documentos viven en el bucket. Los recursos
     # estáticos de las plantillas de oficio sí se montan de solo lectura.
     volumes:
-      - ./ocri-backend/uploads/templates:/app/uploads/templates:ro
+      - ./ocri-backend/templates:/app/templates:ro
     networks:
       - edge
       - internal

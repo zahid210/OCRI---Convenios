@@ -40,8 +40,7 @@ WORKDIR /app
 
 COPY --chown=node:node --from=build /app/.next/standalone ./
 COPY --chown=node:node --from=build /app/.next/static ./.next/static
-# No hay assets en public/ (el favicon vive en src/app/favicon.ico), por eso no
-# se copia ningún directorio public.
+COPY --chown=node:node --from=build /app/public ./public
 
 USER node
 EXPOSE 3000
