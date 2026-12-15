@@ -44,6 +44,50 @@ const agreementIncludes: Prisma.agreementsInclude = {
   agreement_types: true,
 };
 
+const AGREEMENT_LIST_BASE_SELECT = {
+  id: true,
+  tramite_code: true,
+  title: true,
+  name: true,
+  institution_id: true,
+  agreement_type_id: true,
+  resolution_number: true,
+  start_date: true,
+  end_date: true,
+  process_status: true,
+  validity_status: true,
+  stage: true,
+  rectorate_decision: true,
+  rectorate_decision_at: true,
+  notified_solicitante_at: true,
+  published_at: true,
+  registered_at: true,
+  monitoring_concluded_at: true,
+  created_at: true,
+  updated_at: true,
+  institutions: {
+    select: {
+      id: true,
+      name: true,
+      country: true,
+      type: true,
+    },
+  },
+  agreement_types: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+} satisfies Prisma.agreementsSelect;
+
+const AGREEMENT_LIST_INTERNAL_SELECT = {
+  applicant_name: true,
+  applicant_email: true,
+  applicant_unit: true,
+  rectorate_oficio_number: true,
+} satisfies Prisma.agreementsSelect;
+
 @Injectable()
 export class AgreementsService {
   private readonly logger = new Logger(AgreementsService.name);
@@ -338,9 +382,10 @@ export class AgreementsService {
       where.process_status = filters.process_status as ProcessStatus;
     }
 
+    const restricted = isRestrictedRole(role);
     // El rol restringido (viewer) solo ve convenios formalizados; se intersecta
     // con cualquier filtro ya aplicado para no ampliar nunca su alcance.
-    if (isRestrictedRole(role)) {
+    if (restricted) {
       where.process_status = {
         in: restrictStatusList(where.process_status) as ProcessStatus[],
       };
@@ -354,6 +399,20 @@ export class AgreementsService {
       where.agreement_type_id = BigInt(filters.agreement_type_id);
     }
 
+    // Select explícito (M3): nunca se trae `observations` (TEXT) en listados,
+    // y para el rol `viewer` tampoco se consultan campos internos ni el conteo
+    // de `opinion_requests` que antes se descartaban en memoria.
+    const listSelect: Prisma.agreementsSelect = restricted
+      ? {
+          ...AGREEMENT_LIST_BASE_SELECT,
+          _count: { select: { documents: true } },
+        }
+      : {
+          ...AGREEMENT_LIST_BASE_SELECT,
+          ...AGREEMENT_LIST_INTERNAL_SELECT,
+          _count: { select: { opinion_requests: true, documents: true } },
+        };
+
     const [total, data] = await Promise.all([
       this.prisma.agreements.count({ where }),
       this.prisma.agreements.findMany({
@@ -364,21 +423,20 @@ export class AgreementsService {
           filters.scope === 'convenios'
             ? [{ registered_at: 'desc' }, { id: 'desc' }]
             : { id: 'desc' },
-        include: {
-          ...agreementIncludes,
-          _count: { select: { opinion_requests: true, documents: true } },
-        },
+        select: listSelect,
       }),
     ]);
 
-    const restricted = isRestrictedRole(role);
     const dataWithStatus = data.map((a) => {
       const temporal = deriveTemporalStatus(a.end_date);
+      const count = (
+        a as { _count?: { documents?: number; opinion_requests?: number } }
+      )._count;
       const base = restricted
         ? {
             ...redactAgreementForViewer(a),
             _count: {
-              ...a._count,
+              documents: count?.documents ?? 0,
               opinion_requests: 0,
             },
           }

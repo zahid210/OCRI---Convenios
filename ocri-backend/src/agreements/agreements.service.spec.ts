@@ -187,3 +187,55 @@ describe('AgreementsService · creación de propuesta sin código (Etapa 1 en pr
     expect(deleteAgreement).toHaveBeenCalledWith({ where: { id: 10n } });
   });
 });
+
+describe('AgreementsService · findAll usa select explícito (M3)', () => {
+  let service: AgreementsService;
+  let findMany: jest.Mock<Promise<unknown[]>, [Record<string, unknown>]>;
+
+  beforeEach(async () => {
+    findMany = jest.fn((...args: [Record<string, unknown>]) => {
+      void args;
+      return Promise.resolve([
+        agreementRow({ _count: { documents: 2, opinion_requests: 1 } }),
+      ]);
+    });
+    const prisma = {
+      agreements: {
+        findMany,
+        count: jest.fn(() => Promise.resolve(1)),
+      },
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        AgreementsService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: StorageService, useValue: {} },
+      ],
+    }).compile();
+    service = module.get(AgreementsService);
+  });
+
+  it('omite observations (TEXT) en listados de operación', async () => {
+    await service.findAll({ page: 1, per_page: 10 }, 'admin');
+    const args = findMany.mock.calls[0][0];
+    expect(args.include).toBeUndefined();
+    const sel = args.select as Record<string, unknown>;
+    expect(sel.observations).toBeUndefined();
+    expect(sel.applicant_name).toBe(true);
+    expect(sel._count).toEqual({
+      select: { opinion_requests: true, documents: true },
+    });
+  });
+
+  it('para viewer no consulta campos internos ni _count.opinion_requests', async () => {
+    await service.findAll({ page: 1, per_page: 10 }, 'viewer');
+    const args = findMany.mock.calls[0][0];
+    const sel = args.select as Record<string, unknown>;
+    expect(sel.observations).toBeUndefined();
+    expect(sel.applicant_name).toBeUndefined();
+    expect(sel.applicant_email).toBeUndefined();
+    expect(sel.applicant_unit).toBeUndefined();
+    expect(sel.rectorate_oficio_number).toBeUndefined();
+    expect(sel._count).toEqual({ select: { documents: true } });
+  });
+});

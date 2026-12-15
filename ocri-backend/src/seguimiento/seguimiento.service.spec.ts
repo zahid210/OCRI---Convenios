@@ -14,6 +14,8 @@ const agreementRow = {
 
 type FindManyArgs = {
   where: Record<string, unknown>;
+  select?: Record<string, unknown>;
+  include?: Record<string, unknown>;
   skip?: number;
   take?: number;
 };
@@ -117,5 +119,13 @@ describe('SeguimientoService.findAll (paginación en SQL)', () => {
     expect(findWhere?.process_status).toEqual({
       in: ['EN_SEGUIMIENTO', 'SEGUIMIENTO_CONCLUIDO'],
     });
+  });
+
+  it('usa select explícito sin observations (TEXT) en findAll (M3)', async () => {
+    await service.findAll({ page: 1, per_page: 10 }, 'admin');
+
+    expect(findArgs?.include).toBeUndefined();
+    expect(findArgs?.select).toBeDefined();
+    expect(findArgs?.select?.observations).toBeUndefined();
   });
 });

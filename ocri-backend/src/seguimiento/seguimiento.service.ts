@@ -142,28 +142,31 @@ export class SeguimientoService {
     };
   }
 
-  private buildRow(
-    a: Prisma.agreementsGetPayload<{
-      include: {
-        institutions: { select: { name: true; country: true } };
-        deliverables: {
-          include: {
-            documents: {
-              where: { direction: 'SALIDA' };
-              select: { id: true };
-            };
-          };
-        };
-      };
-    }> & {
-      adendas?: Array<{
-        id: bigint;
-        correlative: number;
-        type: string;
-        status: string;
-      }>;
-    },
-  ): TrackingRow {
+  private buildRow(a: {
+    id: bigint;
+    tramite_code: string | null;
+    resolution_number: string | null;
+    title: string;
+    process_status: string;
+    institutions?: { name: string; country: string } | null;
+    deliverables?: Array<{
+      id: bigint;
+      type: string;
+      status: string;
+      title: string;
+      period: string | null;
+      version: number;
+      submitted_at: Date | null;
+      registered_at: Date | null;
+      documents?: Array<{ id: bigint }>;
+    }>;
+    adendas?: Array<{
+      id: bigint;
+      correlative: number;
+      type: string;
+      status: string;
+    }>;
+  }): TrackingRow {
     const deliverables = a.deliverables ?? [];
     const workPlans = deliverables.filter((d) => d.type === 'PLAN_DE_TRABAJO');
     const planTrabajo = workPlans[workPlans.length - 1] ?? null;
@@ -240,11 +243,24 @@ export class SeguimientoService {
     const [agreements, total] = await Promise.all([
       this.prisma.agreements.findMany({
         where,
-        include: {
+        select: {
+          id: true,
+          tramite_code: true,
+          resolution_number: true,
+          title: true,
+          process_status: true,
           institutions: { select: { name: true, country: true } },
           deliverables: {
             orderBy: [{ type: 'asc' }, { created_at: 'asc' }],
-            include: {
+            select: {
+              id: true,
+              type: true,
+              status: true,
+              title: true,
+              period: true,
+              version: true,
+              submitted_at: true,
+              registered_at: true,
               documents: {
                 where: { direction: 'SALIDA' },
                 select: { id: true },
