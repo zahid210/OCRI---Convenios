@@ -158,6 +158,15 @@ export class ProcessService {
     }
   }
 
+  private async lockAgreementRow(
+    tx: Prisma.TransactionClient,
+    agreementId: bigint,
+  ): Promise<void> {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM agreements WHERE id = ${agreementId} FOR UPDATE`;
+    }
+  }
+
   /** Aplica una transición de estado validada y registra el evento de auditoría. */
   private async applyTransition(
     tx: Prisma.TransactionClient,
@@ -1255,11 +1264,24 @@ export class ProcessService {
     // Primero se borra la solicitud (y sus documentos por cascada) y solo
     // después del commit se purgan los objetos en OBS: si el borrado en BD
     // falla, no se pierden archivos de una fila que sigue existiendo.
+    let docsToPurge: Array<{ file_path: string }> = [];
     await this.prisma.$transaction(
       async (tx) => {
-        await tx.opinion_requests.delete({
-          where: { id: BigInt(opinionRequestId) },
+        await this.lockAgreementRow(tx, request.agreement_id);
+
+        docsToPurge = await tx.documents.findMany({
+          where: { opinion_request_id: BigInt(opinionRequestId) },
+          select: { file_path: true },
         });
+
+        const deleted = await tx.opinion_requests.deleteMany({
+          where: { id: BigInt(opinionRequestId), status: 'GENERADA' },
+        });
+        if (deleted.count === 0) {
+          throw new ConflictException(
+            'La solicitud ya fue enviada, cancelada o eliminada de forma concurrente.',
+          );
+        }
 
         await this.logEvent(
           request.agreement_id,
@@ -1309,7 +1331,7 @@ export class ProcessService {
 
     // Purga en OBS de los archivos generados para esta solicitud (oficios, etc.)
     // después del commit; best-effort.
-    for (const doc of request.documents) {
+    for (const doc of docsToPurge) {
       if (!doc.file_path) continue;
       try {
         await this.storage.removeRel(doc.file_path);
@@ -1649,13 +1671,49 @@ export class ProcessService {
     const agreementId = request.agreement_id;
 
     const newPath = storePath(filename);
+    let replacedDocs: Array<{ id: bigint; file_path: string }> = [];
 
     try {
       const result = await this.prisma.$transaction(
         async (tx) => {
-          if (previousDocs.length > 0) {
+          await this.lockAgreementRow(tx, BigInt(agreementId));
+
+          const txPreviousDocs = await tx.documents.findMany({
+            where: {
+              opinion_request_id: BigInt(opinionRequestId),
+              document_types: { code: 'OFICIO_SOLICITUD_OPINION' },
+            },
+            select: { id: true, file_path: true },
+          });
+          replacedDocs = txPreviousDocs;
+
+          const updatedCount = await tx.opinion_requests.updateMany({
+            where: {
+              id: BigInt(opinionRequestId),
+              status: { not: 'CANCELADA' },
+            },
+            data: {
+              status: nextStatus,
+              sent_via: dto.sent_via ?? request.sent_via ?? null,
+              adesa_number: dto.adesa_number ?? request.adesa_number ?? null,
+              oficio_number: dto.oficio_number ?? request.oficio_number,
+              directed_to: dto.directed_to ?? request.directed_to,
+              sent_at: isCorrection ? request.sent_at : new Date(),
+              observations:
+                request.status === 'OBSERVADA' ? null : request.observations,
+              updated_at: new Date(),
+            },
+          });
+
+          if (updatedCount.count === 0) {
+            throw new ConflictException(
+              'La solicitud fue cancelada o eliminada de forma concurrente.',
+            );
+          }
+
+          if (txPreviousDocs.length > 0) {
             await tx.documents.deleteMany({
-              where: { id: { in: previousDocs.map((d) => d.id) } },
+              where: { id: { in: txPreviousDocs.map((d) => d.id) } },
             });
           }
 
@@ -1688,19 +1746,8 @@ export class ProcessService {
             },
           });
 
-          const updated = await tx.opinion_requests.update({
+          const updated = await tx.opinion_requests.findUniqueOrThrow({
             where: { id: BigInt(opinionRequestId) },
-            data: {
-              status: nextStatus,
-              sent_via: dto.sent_via ?? request.sent_via ?? null,
-              adesa_number: dto.adesa_number ?? request.adesa_number ?? null,
-              oficio_number: dto.oficio_number ?? request.oficio_number,
-              directed_to: dto.directed_to ?? request.directed_to,
-              sent_at: isCorrection ? request.sent_at : new Date(),
-              observations:
-                request.status === 'OBSERVADA' ? null : request.observations,
-              updated_at: new Date(),
-            },
           });
 
           await this.logEvent(
@@ -1744,7 +1791,7 @@ export class ProcessService {
       );
 
       // Purga los oficios reemplazados en OBS, después del commit.
-      for (const doc of previousDocs) {
+      for (const doc of replacedDocs) {
         if (doc.file_path && doc.file_path !== newPath) {
           try {
             await this.storage.removeRel(doc.file_path);
@@ -1899,13 +1946,25 @@ export class ProcessService {
     const sentAt = dto.sent_at
       ? parseLocalCalendarDate(dto.sent_at)
       : new Date();
+    let replacedUploadDocs: Array<{ id: bigint; file_path: string }> = [];
 
     try {
       const result = await this.prisma.$transaction(
         async (tx) => {
-          if (previousDocs.length > 0) {
+          await this.lockAgreementRow(tx, BigInt(request.agreement_id));
+
+          const txPreviousDocs = await tx.documents.findMany({
+            where: {
+              opinion_request_id: BigInt(opinionRequestId),
+              document_types: { code: 'OFICIO_SOLICITUD_OPINION' },
+            },
+            select: { id: true, file_path: true },
+          });
+          replacedUploadDocs = txPreviousDocs;
+
+          if (txPreviousDocs.length > 0) {
             await tx.documents.deleteMany({
-              where: { id: { in: previousDocs.map((d) => d.id) } },
+              where: { id: { in: txPreviousDocs.map((d) => d.id) } },
             });
           }
 
@@ -2018,7 +2077,7 @@ export class ProcessService {
       );
 
       // Purga los oficios reemplazados en OBS, después del commit.
-      for (const doc of previousDocs) {
+      for (const doc of replacedUploadDocs) {
         if (doc.file_path && doc.file_path !== relPath) {
           try {
             await this.storage.removeRel(doc.file_path);
@@ -2096,13 +2155,25 @@ export class ProcessService {
     const isCorrection = previousDocs.length > 0;
 
     const newPath = storePath(filename);
+    let replacedRectoradoDocs: Array<{ id: bigint; file_path: string }> = [];
 
     try {
       await this.prisma.$transaction(
         async (tx) => {
-          if (previousDocs.length > 0) {
+          await this.lockAgreementRow(tx, BigInt(agreementId));
+
+          const txPreviousDocs = await tx.documents.findMany({
+            where: {
+              agreement_id: BigInt(agreementId),
+              document_types: { code: 'OFICIO_RESPUESTA_RECTORADO' },
+            },
+            select: { id: true, file_path: true },
+          });
+          replacedRectoradoDocs = txPreviousDocs;
+
+          if (txPreviousDocs.length > 0) {
             await tx.documents.deleteMany({
-              where: { id: { in: previousDocs.map((d) => d.id) } },
+              where: { id: { in: txPreviousDocs.map((d) => d.id) } },
             });
           }
 
@@ -2149,7 +2220,7 @@ export class ProcessService {
       );
 
       // Purga los oficios reemplazados en OBS, después del commit.
-      for (const doc of previousDocs) {
+      for (const doc of replacedRectoradoDocs) {
         if (doc.file_path && doc.file_path !== newPath) {
           try {
             await this.storage.removeRel(doc.file_path);

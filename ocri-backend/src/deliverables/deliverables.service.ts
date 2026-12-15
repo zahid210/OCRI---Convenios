@@ -86,6 +86,15 @@ export class DeliverablesService {
     }
   }
 
+  private async lockAgreementRow(
+    tx: Prisma.TransactionClient,
+    agreementId: bigint,
+  ): Promise<void> {
+    if (typeof tx.$queryRaw === 'function') {
+      await tx.$queryRaw`SELECT id FROM agreements WHERE id = ${agreementId} FOR UPDATE`;
+    }
+  }
+
   private async logEvent(
     tx: Prisma.TransactionClient,
     agreementId: bigint,
@@ -598,11 +607,37 @@ export class DeliverablesService {
       },
     );
 
+    let replacedDocs: Array<{ id: bigint; file_path: string }> = [];
+
     const doc = await this.prisma
       .$transaction(async (tx) => {
-        if (previousDocs.length > 0) {
+        await this.lockAgreementRow(tx, deliverable.agreement_id);
+
+        const freshDeliverable = await tx.deliverables.findUnique({
+          where: { id: deliverable.id },
+          select: { status: true },
+        });
+        const currentStatus = freshDeliverable?.status ?? deliverable.status;
+        if (currentStatus !== 'SOLICITADO' && currentStatus !== 'OBSERVADO') {
+          throw new BadRequestException(
+            `El oficio de solicitud solo puede cargarse mientras el entregable está en SOLICITADO u OBSERVADO. Estado actual: ${currentStatus}`,
+          );
+        }
+
+        const txPreviousDocs = await tx.documents.findMany({
+          where: { deliverable_id: deliverable.id, direction: 'SALIDA' },
+          select: { id: true, file_path: true },
+        });
+        if (txPreviousDocs.length > 0 && currentStatus !== 'OBSERVADO') {
+          throw new BadRequestException(
+            'Este entregable ya tiene un oficio de solicitud. Use la edición del documento para reemplazarlo.',
+          );
+        }
+        replacedDocs = txPreviousDocs;
+
+        if (txPreviousDocs.length > 0) {
           await tx.documents.deleteMany({
-            where: { id: { in: previousDocs.map((d) => d.id) } },
+            where: { id: { in: txPreviousDocs.map((d) => d.id) } },
           });
         }
 
@@ -661,7 +696,7 @@ export class DeliverablesService {
       });
 
     // Purga de los oficios reemplazados en OBS después del commit.
-    for (const prev of previousDocs) {
+    for (const prev of replacedDocs) {
       if (prev.file_path && prev.file_path !== relPath) {
         try {
           await this.storage.removeRel(prev.file_path);
@@ -681,10 +716,18 @@ export class DeliverablesService {
     this.assertInMonitoring(agreement.process_status);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      // B7-5/B7-7 · Búsqueda y creación en la misma transacción (evita dos
-      // Planes concurrentes) y validación del estado del Plan existente: no
-      // tiene sentido "volver a solicitar" uno ya remitido/registrado, eso
-      // dejaría un evento de solicitud sobre un plan aprobado.
+      // Bloquea la fila padre para serializar solicitudes simultáneas bajo
+      // REPEATABLE READ y evitar crear dos Planes de Trabajo concurrentes.
+      await this.lockAgreementRow(tx, BigInt(agreementId));
+
+      const freshAgreement = await tx.agreements.findUnique({
+        where: { id: BigInt(agreementId) },
+        select: { process_status: true },
+      });
+      const currentProcessStatus =
+        freshAgreement?.process_status ?? agreement.process_status;
+      this.assertInMonitoring(currentProcessStatus);
+
       let d = await tx.deliverables.findFirst({
         where: { agreement_id: BigInt(agreementId), type: 'PLAN_DE_TRABAJO' },
         orderBy: { id: 'desc' },
@@ -696,7 +739,7 @@ export class DeliverablesService {
             'El Plan de Trabajo ya fue registrado; no es necesario volver a solicitarlo.',
           );
         }
-        if (agreement.process_status === 'EN_SEGUIMIENTO') {
+        if (currentProcessStatus === 'EN_SEGUIMIENTO') {
           return d;
         }
       } else {
@@ -719,24 +762,40 @@ export class DeliverablesService {
         userId,
       );
 
-      // Inicio de la Etapa 3: PUBLICADO (fin de E2) -> EN_SEGUIMIENTO
-      if (agreement.process_status === 'PUBLICADO') {
+      // Inicio de la Etapa 3: PUBLICADO (fin de E2) -> EN_SEGUIMIENTO (con guarda de estado)
+      if (currentProcessStatus === 'PUBLICADO') {
         validateTransition('PUBLICADO', 'EN_SEGUIMIENTO');
-        await tx.agreements.update({
-          where: { id: BigInt(agreementId) },
-          data: {
-            process_status: 'EN_SEGUIMIENTO',
-            stage: 'ETAPA_3_SEGUIMIENTO',
-            updated_at: new Date(),
-          },
-        });
-        await this.logEvent(
-          tx,
-          BigInt(agreementId),
-          'SEGUIMIENTO_INICIADO',
-          'El convenio pasó a EN_SEGUIMIENTO (Etapa 3 · Seguimiento).',
-          userId,
-        );
+        const transitioned =
+          typeof tx.agreements.updateMany === 'function'
+            ? await tx.agreements.updateMany({
+                where: {
+                  id: BigInt(agreementId),
+                  process_status: 'PUBLICADO',
+                },
+                data: {
+                  process_status: 'EN_SEGUIMIENTO',
+                  stage: 'ETAPA_3_SEGUIMIENTO',
+                  updated_at: new Date(),
+                },
+              })
+            : (await tx.agreements.update({
+                where: { id: BigInt(agreementId) },
+                data: {
+                  process_status: 'EN_SEGUIMIENTO',
+                  stage: 'ETAPA_3_SEGUIMIENTO',
+                  updated_at: new Date(),
+                },
+              }),
+              { count: 1 });
+        if (transitioned.count > 0) {
+          await this.logEvent(
+            tx,
+            BigInt(agreementId),
+            'SEGUIMIENTO_INICIADO',
+            'El convenio pasó a EN_SEGUIMIENTO (Etapa 3 · Seguimiento).',
+            userId,
+          );
+        }
       }
 
       return d;
@@ -759,47 +818,28 @@ export class DeliverablesService {
     const agreement = await this.getAgreementOrThrow(agreementId);
     this.assertInMonitoring(agreement.process_status);
 
-    // Los informes solo se habilitan cuando todos los Planes de Trabajo
-    // (incluido el de una posible adenda de prórroga) están REGISTRADOS.
-    const plans = await this.prisma.deliverables.findMany({
-      where: { agreement_id: BigInt(agreementId), type: 'PLAN_DE_TRABAJO' },
-      select: { status: true },
-    });
-    if (plans.length === 0 || plans.some((p) => p.status !== 'REGISTRADO')) {
-      throw new BadRequestException(
-        'Los informes se habilitan cuando el Plan de Trabajo ha sido aprobado y registrado (estado REGISTRADO).',
-      );
-    }
-
-    if (type === 'INFORME_SEMESTRAL' && period) {
-      const pending = await this.prisma.deliverables.findFirst({
-        where: {
-          agreement_id: BigInt(agreementId),
-          type: 'INFORME_SEMESTRAL',
-          status: 'SOLICITADO',
-          period,
-        },
-      });
-      if (pending) {
-        return serializeBigInt(pending);
-      }
-    }
-
-    if (type === 'INFORME_FINAL') {
-      const existing = await this.prisma.deliverables.findFirst({
-        where: { agreement_id: BigInt(agreementId), type: 'INFORME_FINAL' },
-      });
-      if (existing) {
-        return serializeBigInt(existing);
-      }
-    }
-
     const label =
       type === 'INFORME_SEMESTRAL'
         ? `Informe Semestral${period ? ` (${period})` : ''}`
         : 'Informe Final';
 
     const deliverable = await this.prisma.$transaction(async (tx) => {
+      // Bloquea la fila padre para serializar solicitudes concurrentes y
+      // evitar duplicación de Informe Final o Informe Semestral del mismo periodo.
+      await this.lockAgreementRow(tx, BigInt(agreementId));
+
+      // Los informes solo se habilitan cuando todos los Planes de Trabajo
+      // (incluido el de una posible adenda de prórroga) están REGISTRADOS.
+      const plans = await tx.deliverables.findMany({
+        where: { agreement_id: BigInt(agreementId), type: 'PLAN_DE_TRABAJO' },
+        select: { status: true },
+      });
+      if (plans.length === 0 || plans.some((p) => p.status !== 'REGISTRADO')) {
+        throw new BadRequestException(
+          'Los informes se habilitan cuando el Plan de Trabajo ha sido aprobado y registrado (estado REGISTRADO).',
+        );
+      }
+
       if (type === 'INFORME_SEMESTRAL' && period) {
         const pending = await tx.deliverables.findFirst({
           where: {

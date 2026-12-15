@@ -225,3 +225,214 @@ describe('ProcessService · getProcessEvents conserva los 200 más recientes', (
     expect(events.map((e) => e.id)).toEqual([1, 2, 3]);
   });
 });
+
+describe('ProcessService · concurrencia FOR UPDATE y guardas de estado (A6)', () => {
+  const createSerializedLock = () => {
+    let chain = Promise.resolve();
+    return async () => {
+      const prev = chain;
+      let release!: () => void;
+      chain = new Promise<void>((res) => {
+        release = res;
+      });
+      await prev;
+      return { release };
+    };
+  };
+
+  it('dos generateOficioOpinion simultáneos (Promise.all) dejan un solo documento sin duplicados', async () => {
+    const acquire = createSerializedLock();
+    const queryRawCalls = jest.fn();
+    const removeRel = jest.fn(() => Promise.resolve());
+    let seq = 0;
+    const renderOficioOpinionPdf = jest.fn(() => {
+      seq += 1;
+      return Promise.resolve(
+        `propuestas/2026/propuesta-1/opiniones/OAJ/oficio-${seq}.pdf`,
+      );
+    });
+
+    const docs: Array<{ id: bigint; file_path: string }> = [];
+    let nextDocId = 10n;
+    const reqState = {
+      id: 7n,
+      agreement_id: 1n,
+      stage: 'ETAPA_1_PROPUESTA',
+      status: 'GENERADA',
+      adenda_id: null,
+      adendas: null,
+      oficio_number: '001-2026',
+      directed_to: 'OAJ',
+      sent_via: null,
+      adesa_number: null,
+      sent_at: null,
+      observations: null,
+      dependencias: { code: 'OAJ', name: 'Oficina de Asesoría Jurídica' },
+      agreements: {
+        id: 1n,
+        tramite_code: null,
+        created_at: new Date('2026-05-01T12:00:00Z'),
+        process_status: 'OPINIONES_EN_CURSO',
+      },
+    };
+
+    const makeTx = () => ({
+      $queryRaw: (...args: unknown[]) => {
+        queryRawCalls(...args);
+        return Promise.resolve([{ id: 1n }]);
+      },
+      documents: {
+        findMany: jest.fn(() => Promise.resolve([...docs])),
+        deleteMany: jest.fn((args: { where: { id: { in: bigint[] } } }) => {
+          const toDelete = new Set(args.where.id.in);
+          for (let i = docs.length - 1; i >= 0; i--) {
+            if (toDelete.has(docs[i].id)) docs.splice(i, 1);
+          }
+          return Promise.resolve({ count: toDelete.size });
+        }),
+        create: jest.fn((args: { data: { file_path: string } }) => {
+          const created = { id: nextDocId++, file_path: args.data.file_path };
+          docs.push(created);
+          return Promise.resolve(created);
+        }),
+      },
+      opinion_requests: {
+        updateMany: jest.fn((args: { data: { status: string } }) => {
+          if (reqState.status === 'CANCELADA')
+            return Promise.resolve({ count: 0 });
+          reqState.status = args.data.status;
+          return Promise.resolve({ count: 1 });
+        }),
+        findUniqueOrThrow: jest.fn(() => Promise.resolve({ ...reqState })),
+      },
+      process_events: { create: jest.fn(() => Promise.resolve({})) },
+    });
+
+    const prisma = {
+      opinion_requests: {
+        findUnique: jest.fn(() => Promise.resolve({ ...reqState })),
+      },
+      documents: {
+        findMany: jest.fn(() => Promise.resolve([...docs])),
+      },
+      document_types: {
+        findUnique: jest.fn(() => Promise.resolve({ id: 3n })),
+      },
+      $transaction: jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
+        const { release } = await acquire();
+        try {
+          return await cb(makeTx());
+        } finally {
+          release();
+        }
+      }),
+    };
+
+    const module = await Test.createTestingModule({
+      providers: [
+        ProcessService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AppConfigService, useValue: {} },
+        { provide: PdfMergerService, useValue: { renderOficioOpinionPdf } },
+        { provide: StorageService, useValue: { removeRel } },
+      ],
+    }).compile();
+
+    const service = module.get(ProcessService);
+
+    await Promise.all([
+      service.generateOficioOpinion(
+        7,
+        { bodyHtml: '<p>Oficio 1</p>', oficio_number: '001-2026' },
+        1,
+      ),
+      service.generateOficioOpinion(
+        7,
+        { bodyHtml: '<p>Oficio 2</p>', oficio_number: '002-2026' },
+        1,
+      ),
+    ]);
+
+    expect(queryRawCalls).toHaveBeenCalledTimes(2);
+    expect(docs).toHaveLength(1);
+    expect(removeRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-1/opiniones/OAJ/oficio-1.pdf',
+    );
+  });
+
+  it('dos deleteOpinionRequest simultáneos (Promise.all) solo permiten borrar una vez y rechazan la carrera', async () => {
+    const acquire = createSerializedLock();
+    const queryRawCalls = jest.fn();
+    let exists = true;
+
+    const makeTx = () => ({
+      $queryRaw: (...args: unknown[]) => {
+        queryRawCalls(...args);
+        return Promise.resolve([{ id: 1n }]);
+      },
+      documents: {
+        findMany: jest.fn(() => Promise.resolve([])),
+      },
+      opinion_requests: {
+        deleteMany: jest.fn(() => {
+          if (!exists) return Promise.resolve({ count: 0 });
+          exists = false;
+          return Promise.resolve({ count: 1 });
+        }),
+        findMany: jest.fn(() => Promise.resolve([])),
+      },
+      agreements: {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ process_status: 'OPINIONES_EN_CURSO' }),
+        ),
+        update: jest.fn(() => Promise.resolve({})),
+      },
+      process_events: { create: jest.fn(() => Promise.resolve({})) },
+    });
+
+    const prisma = {
+      opinion_requests: {
+        findUnique: jest.fn(() =>
+          Promise.resolve({
+            id: 7n,
+            agreement_id: 1n,
+            stage: 'ETAPA_1_PROPUESTA',
+            status: 'GENERADA',
+            adenda_id: null,
+            adendas: null,
+            documents: [],
+          }),
+        ),
+      },
+      $transaction: jest.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
+        const { release } = await acquire();
+        try {
+          return await cb(makeTx());
+        } finally {
+          release();
+        }
+      }),
+    };
+
+    const module = await Test.createTestingModule({
+      providers: [
+        ProcessService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: AppConfigService, useValue: {} },
+        { provide: PdfMergerService, useValue: {} },
+        { provide: StorageService, useValue: { removeRel: jest.fn() } },
+      ],
+    }).compile();
+
+    const service = module.get(ProcessService);
+
+    const results = await Promise.allSettled([
+      service.deleteOpinionRequest(7, 1),
+      service.deleteOpinionRequest(7, 1),
+    ]);
+
+    expect(queryRawCalls).toHaveBeenCalledTimes(2);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+  });
+});

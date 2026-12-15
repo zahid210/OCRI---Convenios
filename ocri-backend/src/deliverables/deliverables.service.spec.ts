@@ -240,7 +240,12 @@ describe('DeliverablesService', () => {
           ),
           create: jest.fn(),
         },
-        agreements: { update: jest.fn() },
+        agreements: {
+          findUnique: jest.fn(() =>
+            Promise.resolve({ id: 1n, process_status: 'EN_SEGUIMIENTO' }),
+          ),
+          update: jest.fn(),
+        },
         process_events: { create: jest.fn() },
       };
       prisma.$transaction = jest.fn(txRunner(tx));
@@ -358,6 +363,201 @@ describe('DeliverablesService', () => {
       await expect(service.acceptRequest(15, 1)).rejects.toThrow(
         'Plan de Trabajo ha sido aprobado y registrado',
       );
+    });
+  });
+
+  // ─── A6 · Concurrencia con FOR UPDATE (Promise.all sin duplicados) ─────────
+
+  describe('concurrencia con bloqueo FOR UPDATE en acuerdos padre (A6)', () => {
+    const createSerializedLock = () => {
+      let chain = Promise.resolve();
+      const lock = jest.fn(async () => {
+        const prev = chain;
+        let release!: () => void;
+        chain = new Promise<void>((res) => {
+          release = res;
+        });
+        await prev;
+        return { release };
+      });
+      return lock;
+    };
+
+    it('dos requestWorkPlan simultáneos (Promise.all) crean un único PLAN_DE_TRABAJO', async () => {
+      const prisma = (service as unknown as { prisma: Record<string, unknown> })
+        .prisma;
+      let agreementStatus = 'PUBLICADO';
+      const rows: Array<{
+        id: bigint;
+        agreement_id: bigint;
+        type: string;
+        status: string;
+        title: string;
+      }> = [];
+      let nextId = 100n;
+      const acquire = createSerializedLock();
+      const queryRawCalls = jest.fn();
+
+      const makeTx = () => ({
+        $queryRaw: (...args: unknown[]) => {
+          queryRawCalls(...args);
+          return Promise.resolve([{ id: 1n }]);
+        },
+        agreements: {
+          findUnique: jest.fn(() =>
+            Promise.resolve({ id: 1n, process_status: agreementStatus }),
+          ),
+          updateMany: jest.fn(
+            (args: {
+              where: { process_status?: string };
+              data: { process_status: string };
+            }) => {
+              if (
+                args.where.process_status &&
+                agreementStatus !== args.where.process_status
+              ) {
+                return Promise.resolve({ count: 0 });
+              }
+              agreementStatus = args.data.process_status;
+              return Promise.resolve({ count: 1 });
+            },
+          ),
+        },
+        deliverables: {
+          findFirst: jest.fn(async (args: { where: { type?: string } }) => {
+            await new Promise((r) => setTimeout(r, 10));
+            return (
+              rows.find(
+                (d) => !args.where.type || d.type === args.where.type,
+              ) ?? null
+            );
+          }),
+          create: jest.fn(
+            (args: {
+              data: {
+                agreement_id: bigint;
+                type: string;
+                title: string;
+                status: string;
+              };
+            }) => {
+              const created = { id: nextId++, ...args.data };
+              rows.push(created);
+              return Promise.resolve(created);
+            },
+          ),
+        },
+        process_events: { create: jest.fn(() => Promise.resolve({})) },
+      });
+
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ id: 1n, process_status: agreementStatus }),
+        ),
+      };
+      prisma.$transaction = jest.fn(
+        async (cb: (tx: unknown) => Promise<unknown>) => {
+          const { release } = await acquire();
+          try {
+            return await cb(makeTx());
+          } finally {
+            release();
+          }
+        },
+      );
+
+      const [r1, r2] = await Promise.all([
+        service.requestWorkPlan(1, 1),
+        service.requestWorkPlan(1, 1),
+      ]);
+
+      expect(queryRawCalls).toHaveBeenCalledTimes(2);
+      expect(rows).toHaveLength(1);
+      expect(r1.id).toBe(r2.id);
+      expect(agreementStatus).toBe('EN_SEGUIMIENTO');
+    });
+
+    it('dos requestReport(INFORME_FINAL) simultáneos (Promise.all) no duplican el Informe Final', async () => {
+      const prisma = (service as unknown as { prisma: Record<string, unknown> })
+        .prisma;
+      const rows: Array<{
+        id: bigint;
+        agreement_id: bigint;
+        type: string;
+        status: string;
+        title: string;
+        period: string | null;
+      }> = [
+        {
+          id: 1n,
+          agreement_id: 1n,
+          type: 'PLAN_DE_TRABAJO',
+          status: 'REGISTRADO',
+          title: 'Plan de Trabajo',
+          period: null,
+        },
+      ];
+      let nextId = 200n;
+      const acquire = createSerializedLock();
+      const queryRawCalls = jest.fn();
+
+      const makeTx = () => ({
+        $queryRaw: (...args: unknown[]) => {
+          queryRawCalls(...args);
+          return Promise.resolve([{ id: 1n }]);
+        },
+        deliverables: {
+          findMany: jest.fn(() =>
+            Promise.resolve(rows.filter((r) => r.type === 'PLAN_DE_TRABAJO')),
+          ),
+          findFirst: jest.fn(async (args: { where: { type?: string } }) => {
+            await new Promise((r) => setTimeout(r, 10));
+            return rows.find((r) => r.type === args.where.type) ?? null;
+          }),
+          create: jest.fn(
+            (args: {
+              data: {
+                agreement_id: bigint;
+                type: string;
+                title: string;
+                status: string;
+                period: string | null;
+              };
+            }) => {
+              const created = { id: nextId++, ...args.data };
+              rows.push(created);
+              return Promise.resolve(created);
+            },
+          ),
+        },
+        process_events: { create: jest.fn(() => Promise.resolve({})) },
+      });
+
+      prisma.agreements = {
+        findUnique: jest.fn(() =>
+          Promise.resolve({ id: 1n, process_status: 'EN_SEGUIMIENTO' }),
+        ),
+      };
+      prisma.$transaction = jest.fn(
+        async (cb: (tx: unknown) => Promise<unknown>) => {
+          const { release } = await acquire();
+          try {
+            return await cb(makeTx());
+          } finally {
+            release();
+          }
+        },
+      );
+
+      const [r1, r2] = await Promise.all([
+        service.requestReport(1, 'INFORME_FINAL', undefined, 1),
+        service.requestReport(1, 'INFORME_FINAL', undefined, 1),
+      ]);
+
+      expect(queryRawCalls).toHaveBeenCalledTimes(2);
+      const finals = rows.filter((r) => r.type === 'INFORME_FINAL');
+      expect(finals).toHaveLength(1);
+      expect(r1.id).toBe(r2.id);
     });
   });
 });
