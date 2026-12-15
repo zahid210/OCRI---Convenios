@@ -283,6 +283,14 @@ export class AuthService {
       );
     }
 
+    const clientIp = context.ip ?? 'unknown';
+    const ssoIpKey = `sso-ip:${clientIp}`;
+    this.checkRateLimit(
+      this.ipAttempts,
+      ssoIpKey,
+      LOGIN_GLOBAL_IP_MAX_FAILED_ATTEMPTS,
+    );
+
     let identityEmail: string | undefined;
     try {
       const identity = await this.microsoft.exchangeCode(params);
@@ -343,6 +351,7 @@ export class AuthService {
 
       return this.issueSession(user);
     } catch (err) {
+      this.recordFailedAttempt(this.ipAttempts, ssoIpKey);
       const code =
         err instanceof HttpException
           ? ((err.getResponse() as { error?: string }).error ?? '')

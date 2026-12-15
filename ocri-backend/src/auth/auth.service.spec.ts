@@ -209,6 +209,9 @@ describe('AuthService · rate limiting de login (A-1)', () => {
       process.env.MICROSOFT_CLIENT_ID = '22222222-2222-2222-2222-222222222222';
       process.env.MICROSOFT_CLIENT_SECRET = 'secret';
       process.env.APP_PUBLIC_URL = 'https://ocri.uncp.edu.pe';
+      process.env.ALLOWED_EMAIL_DOMAINS = 'uncp.edu.pe';
+      process.env.ALLOWED_MICROSOFT_EMAILS =
+        'cooperacionyrelacionesinternacionales@uncp.edu.pe';
     });
 
     it('bloquea el login con contraseña (403) cuando AUTH_MODE=microsoft', async () => {
@@ -319,6 +322,38 @@ describe('AuthService · rate limiting de login (A-1)', () => {
       expect(tokenRevocation.isRevoked('session-pc-1')).toBe(true);
       expect(tokenRevocation.isRevoked('session-pc-2')).toBe(false);
       expect(bumpTokenVersion).not.toHaveBeenCalled();
+    });
+
+    it('aplica rate limiting por IP en intentos fallidos de loginWithMicrosoft (429)', async () => {
+      exchangeCode.mockResolvedValue({
+        oid: 'ext-oid',
+        email: 'otro@uncp.edu.pe',
+        name: 'No autorizado',
+      });
+
+      for (let i = 0; i < 20; i++) {
+        await expect(
+          service.loginWithMicrosoft(
+            {
+              code: 'code-1234567890',
+              codeVerifier: 'v'.repeat(43),
+              nonce: 'n'.repeat(32),
+            },
+            { ip: '10.0.0.77' },
+          ),
+        ).rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
+      }
+
+      await expect(
+        service.loginWithMicrosoft(
+          {
+            code: 'code-1234567890',
+            codeVerifier: 'v'.repeat(43),
+            nonce: 'n'.repeat(32),
+          },
+          { ip: '10.0.0.77' },
+        ),
+      ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
     });
   });
 });

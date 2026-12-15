@@ -227,4 +227,21 @@ describe('MicrosoftOidcService', () => {
     );
     expect(ok.email).toBe('berna@uncp.edu.pe');
   });
+
+  it('rechaza cuentas invitadas externas (B2B guest acct=1 o #EXT#)', async () => {
+    const guestClaim = signIdToken(validClaims({ acct: 1 }));
+    await expect(
+      service.verifyIdToken(
+        guestClaim,
+        'nonce-12345678901234567890123456789012',
+      ),
+    ).rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
+
+    const extEmail = signIdToken(
+      validClaims({ email: 'user_gmail.com#EXT#@uncp.edu.pe' }),
+    );
+    await expect(
+      service.verifyIdToken(extEmail, 'nonce-12345678901234567890123456789012'),
+    ).rejects.toMatchObject({ status: HttpStatus.UNAUTHORIZED });
+  });
 });

@@ -109,9 +109,11 @@ export function Header() {
                         <DropdownMenuLabel className="font-normal px-4 py-3 bg-gray-50 border-b border-gray-200">
                             <div className="flex flex-col space-y-1">
                                 <p className="text-sm font-semibold text-gray-900">{currentUser?.name || 'OCRI - UNCP'}</p>
-                                <p className="text-xs text-gray-500 truncate" title={currentUser?.email}>
-                                    {currentUser?.email || 'cooperacionyrelacionesinternacionales@uncp.edu.pe'}
-                                </p>
+                                {currentUser?.email && (
+                                    <p className="text-xs text-gray-500 truncate" title={currentUser.email}>
+                                        {currentUser.email}
+                                    </p>
+                                )}
                             </div>
                         </DropdownMenuLabel>
 

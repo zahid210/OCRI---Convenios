@@ -223,13 +223,17 @@ describe('UsersService', () => {
 
   describe('SSO Microsoft (cuentas sin contraseña y desactivación)', () => {
     const savedMode = process.env.AUTH_MODE;
+    const savedDomains = process.env.ALLOWED_EMAIL_DOMAINS;
     afterEach(() => {
       if (savedMode === undefined) delete process.env.AUTH_MODE;
       else process.env.AUTH_MODE = savedMode;
+      if (savedDomains === undefined) delete process.env.ALLOWED_EMAIL_DOMAINS;
+      else process.env.ALLOWED_EMAIL_DOMAINS = savedDomains;
     });
 
     it('permite crear usuario SSO sin contraseña en AUTH_MODE=microsoft y rechaza dominio externo', async () => {
       process.env.AUTH_MODE = 'microsoft';
+      process.env.ALLOWED_EMAIL_DOMAINS = 'uncp.edu.pe';
       prisma.users.findUnique.mockResolvedValue(null);
       prisma.users.create.mockResolvedValue({
         id: 5n,

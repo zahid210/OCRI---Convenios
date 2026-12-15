@@ -37,13 +37,13 @@ services:
       DATABASE_URL: mariadb://${DB_USER:-ocri}:${DB_PASSWORD}@db:3306/${DB_NAME:-ocri}
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en .env (mínimo 32 caracteres)}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-}
-      # ─── Inicio de sesión con Microsoft Entra ID (correo institucional UNCP) ─
+      # Inicio de sesión con Microsoft Entra ID (configurado en .env)
       AUTH_MODE: ${AUTH_MODE:-local}
-      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-}
       MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
       MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
-      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-uncp.edu.pe}
+      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
       ALLOWED_MICROSOFT_EMAILS: ${ALLOWED_MICROSOFT_EMAILS:-}
       MICROSOFT_ALLOWED_GROUP_ID: ${MICROSOFT_ALLOWED_GROUP_ID:-}
       # S3/OBS de Huawei es el único almacén de documentos: no hay espejo en
@@ -59,9 +59,8 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
       S3_PRESIGN_TTL: ${S3_PRESIGN_TTL:-300}
       S3_PREFIX: ${S3_PREFIX:-OCRI_convenios}
-      # Cuenta única institucional de OCRI (sin roles ni cuentas demo).
-      # En AUTH_MODE=microsoft no requiere SEED_ADMIN_PASSWORD.
-      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-cooperacionyrelacionesinternacionales@uncp.edu.pe}
+      # Cuenta institucional (configurada en .env; sin contraseña si AUTH_MODE=microsoft)
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
     depends_on:
       db:

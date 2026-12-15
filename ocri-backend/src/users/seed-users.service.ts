@@ -3,16 +3,12 @@ import * as bcrypt from 'bcrypt';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { BCRYPT_ROUNDS } from '../auth/auth.constants';
-import { DEFAULT_OCRI_EMAIL, getAuthMode } from '../auth/auth-config';
+import { getAuthMode } from '../auth/auth-config';
 
 /**
- * Sincroniza la cuenta única institucional de la oficina OCRI desde el entorno
- * (`SEED_ADMIN_EMAIL`, por defecto `cooperacionyrelacionesinternacionales@uncp.edu.pe`).
- *
- * - En `AUTH_MODE=microsoft` basta definir el correo (o usar el valor por
- *   defecto): no requiere contraseña local.
- * - En `AUTH_MODE=local` o `hybrid`, si `SEED_ADMIN_PASSWORD` está definida,
- *   sincroniza la contraseña de la cuenta (solo la reescribe si difiere).
+ * Sincroniza la cuenta única institucional configurada en `SEED_ADMIN_EMAIL`.
+ * No utiliza correos ni contraseñas hardcodeadas: si `SEED_ADMIN_EMAIL` está
+ * vacía, no modifica la base de datos.
  */
 @Injectable()
 export class SeedUsersService implements OnModuleInit {
@@ -21,9 +17,12 @@ export class SeedUsersService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
-    const officeEmail = (process.env.SEED_ADMIN_EMAIL || DEFAULT_OCRI_EMAIL)
+    const officeEmail = (process.env.SEED_ADMIN_EMAIL ?? '')
       .trim()
       .toLowerCase();
+    if (!officeEmail) {
+      return;
+    }
     const officeName = (process.env.SEED_ADMIN_NAME || 'OCRI - UNCP').trim();
 
     if (process.env.SEED_ADMIN_PASSWORD) {

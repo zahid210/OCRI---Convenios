@@ -321,6 +321,35 @@ function setSessionCookies(
     return response;
 }
 
+function withNoStore(response: NextResponse): NextResponse {
+    response.headers.set("Cache-Control", "no-store, private");
+    response.headers.set("Pragma", "no-cache");
+    return response;
+}
+
+/** Firma el header interno BFF -> Backend para endpoints reservados de SSO. */
+function signBffInternalHeader(action: string): string | null {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) return null;
+    const ts = String(Date.now());
+    const sig = createHmac("sha256", secret)
+        .update(`bff:${action}:${ts}`)
+        .digest("base64url");
+    return `${ts}.${sig}`;
+}
+
+function isAllowedMicrosoftAuthorizeUrl(rawUrl: string): boolean {
+    try {
+        const parsed = new URL(rawUrl);
+        return (
+            parsed.protocol === "https:" &&
+            parsed.origin === "https://login.microsoftonline.com"
+        );
+    } catch {
+        return false;
+    }
+}
+
 function redirectLoginWithError(
     request: NextRequest,
     rawCode: string,
@@ -329,7 +358,7 @@ function redirectLoginWithError(
     const response = NextResponse.redirect(
         buildPublicUrl(request, `/login?error=${safeCode}`),
     );
-    return clearOAuthStateCookie(response, request);
+    return withNoStore(clearOAuthStateCookie(response, request));
 }
 
 /**
@@ -361,12 +390,18 @@ async function handleMicrosoftLogin(
         return redirectLoginWithError(request, "sso_unavailable");
     }
 
+    const internalAuth = signBffInternalHeader("microsoft/authorize");
+    if (!internalAuth) {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
     let upstream: Response;
     try {
         upstream = await fetch(`${backend}/api/auth/microsoft/authorize`, {
             method: "POST",
             headers: buildForwardedHeaders(request, {
                 "content-type": "application/json",
+                "x-internal-auth": internalAuth,
             }),
             body: JSON.stringify({
                 state,
@@ -392,11 +427,11 @@ async function handleMicrosoftLogin(
     const payload = (await upstream.json().catch(() => ({}))) as {
         url?: string;
     };
-    if (!payload.url || !payload.url.startsWith("https://login.microsoftonline.com/")) {
+    if (!payload.url || !isAllowedMicrosoftAuthorizeUrl(payload.url)) {
         return redirectLoginWithError(request, "sso_unavailable");
     }
 
-    const response = NextResponse.redirect(payload.url);
+    const response = withNoStore(NextResponse.redirect(payload.url));
     response.cookies.set(OAUTH_STATE_COOKIE, signedCookie, {
         httpOnly: true,
         sameSite: "lax",
@@ -449,12 +484,18 @@ async function handleMicrosoftCallback(
         return redirectLoginWithError(request, "sso_unavailable");
     }
 
+    const internalAuth = signBffInternalHeader("microsoft/exchange");
+    if (!internalAuth) {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
     let upstream: Response;
     try {
         upstream = await fetch(`${backend}/api/auth/microsoft/exchange`, {
             method: "POST",
             headers: buildForwardedHeaders(request, {
                 "content-type": "application/json",
+                "x-internal-auth": internalAuth,
             }),
             body: JSON.stringify({
                 code,
@@ -483,7 +524,9 @@ async function handleMicrosoftCallback(
     }
 
     const home = roleHome(payload.user.role);
-    const response = NextResponse.redirect(buildPublicUrl(request, home));
+    const response = withNoStore(
+        NextResponse.redirect(buildPublicUrl(request, home)),
+    );
     clearOAuthStateCookie(response, request);
     return setSessionCookies(
         response,
@@ -684,7 +727,7 @@ async function handleLogin(request: NextRequest): Promise<NextResponse> {
         );
     }
 
-    const response = NextResponse.json({ user: payload.user });
+    const response = withNoStore(NextResponse.json({ user: payload.user }));
     return setSessionCookies(
         response,
         request,
@@ -728,7 +771,9 @@ async function handleLogout(request: NextRequest): Promise<NextResponse> {
         }
     }
 
-    return clearSession(NextResponse.json({ ok: true }), request);
+    return withNoStore(
+        clearSession(NextResponse.json({ ok: true }), request),
+    );
 }
 
 /**

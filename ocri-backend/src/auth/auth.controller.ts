@@ -1,5 +1,6 @@
 import {
   Controller,
+  ForbiddenException,
   Post,
   Body,
   HttpCode,
@@ -10,6 +11,7 @@ import {
 import type { Request as ExpressRequest } from 'express';
 import { AuthService } from './auth.service';
 import type { LoginContext } from './auth.service';
+import { verifyBffInternalHeader } from './auth-config';
 import { LoginDto } from './dto/login.dto';
 import {
   MicrosoftAuthorizeDto,
@@ -78,14 +80,24 @@ export class AuthController {
 
   /**
    * Inicio de sesión con Microsoft. Estos dos endpoints los consume SOLO el
-   * proxy del frontend por la red interna (el proxy bloquea su acceso desde
-   * el navegador): el `state`, `nonce` y `code_verifier` se generan y guardan
-   * en una cookie httpOnly firmada del lado del proxy.
+   * proxy BFF del frontend autenticado con `x-internal-auth` (HMAC con
+   * `JWT_SECRET`); rechazan cualquier llamada directa no firmada.
    */
   @Public()
   @HttpCode(HttpStatus.OK)
   @Post('microsoft/authorize')
-  microsoftAuthorize(@Body() dto: MicrosoftAuthorizeDto) {
+  microsoftAuthorize(
+    @Body() dto: MicrosoftAuthorizeDto,
+    @Request() req: RequestWithUser,
+  ) {
+    if (
+      !verifyBffInternalHeader(
+        req.headers['x-internal-auth'],
+        'microsoft/authorize',
+      )
+    ) {
+      throw new ForbiddenException('Acceso interno no autorizado.');
+    }
     return this.authService.getMicrosoftAuthorizeUrl({
       state: dto.state,
       nonce: dto.nonce,
@@ -100,6 +112,14 @@ export class AuthController {
     @Body() dto: MicrosoftExchangeDto,
     @Request() req: RequestWithUser,
   ) {
+    if (
+      !verifyBffInternalHeader(
+        req.headers['x-internal-auth'],
+        'microsoft/exchange',
+      )
+    ) {
+      throw new ForbiddenException('Acceso interno no autorizado.');
+    }
     return this.authService.loginWithMicrosoft(
       { code: dto.code, codeVerifier: dto.code_verifier, nonce: dto.nonce },
       clientContext(req),

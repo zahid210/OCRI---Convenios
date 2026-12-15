@@ -47,6 +47,8 @@ interface IdTokenClaims {
   email?: string;
   preferred_username?: string;
   upn?: string;
+  /** 0 = miembro del tenant; 1 = invitado externo B2B (guest). */
+  acct?: number;
   groups?: string[];
   _claim_names?: Record<string, string>;
 }
@@ -244,6 +246,14 @@ export class MicrosoftOidcService {
     if (!expectedNonce || claims.nonce !== expectedNonce)
       throw invalid('nonce');
     if (!claims.oid) throw invalid('oid');
+    // Rechazar cuentas invitadas externas (B2B guest) en el tenant.
+    if (claims.acct === 1) {
+      throw ssoError(
+        HttpStatus.FORBIDDEN,
+        'sso_domain',
+        'No se permite el ingreso con cuentas invitadas externas.',
+      );
+    }
 
     const email = (
       claims.email ||
@@ -253,14 +263,16 @@ export class MicrosoftOidcService {
     )
       .trim()
       .toLowerCase();
-    if (!email || !email.includes('@')) throw invalid('sin correo');
+    if (!email || !email.includes('@') || email.includes('#ext#')) {
+      throw invalid('sin correo institucional válido');
+    }
 
     const domain = email.slice(email.lastIndexOf('@') + 1);
     if (!cfg.allowedDomains.includes(domain)) {
       throw ssoError(
         HttpStatus.FORBIDDEN,
         'sso_domain',
-        'Solo se permite el ingreso con el correo institucional de la UNCP.',
+        'Solo se permite el ingreso con el correo institucional autorizado.',
       );
     }
 

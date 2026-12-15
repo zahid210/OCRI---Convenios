@@ -4,7 +4,7 @@
 // pueden reintroducirse llamadas directas al backend con token en el cliente:
 // romperían la autenticación. En desarrollo hay que apuntar a la misma
 // instancia de Next que aplica el proxy (nunca directo al puerto del backend).
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
 const API_URL = API_BASE.trim().replace(/\/+$/, "");
 
 // Todo el backend vive bajo /api (setGlobalPrefix). Convierte un endpoint

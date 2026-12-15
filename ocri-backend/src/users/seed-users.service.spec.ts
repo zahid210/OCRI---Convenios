@@ -47,12 +47,15 @@ describe('SeedUsersService', () => {
     service = module.get(SeedUsersService);
   });
 
-  it('no toca la base en modo local si SEED_ADMIN_PASSWORD está vacía', async () => {
+  it('no toca la base si SEED_ADMIN_EMAIL está vacía', async () => {
+    process.env.AUTH_MODE = 'microsoft';
     await service.onModuleInit();
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it('sincroniza la cuenta única oficial de OCRI con contraseña encriptada', async () => {
+  it('sincroniza la cuenta configurada en SEED_ADMIN_EMAIL con contraseña encriptada', async () => {
+    process.env.SEED_ADMIN_EMAIL =
+      'cooperacionyrelacionesinternacionales@uncp.edu.pe';
     process.env.SEED_ADMIN_PASSWORD = 'admin-unique-pass-1';
 
     await service.onModuleInit();
@@ -83,6 +86,8 @@ describe('SeedUsersService', () => {
   });
 
   it('no reescribe si la credencial ya coincide (idempotencia)', async () => {
+    process.env.SEED_ADMIN_EMAIL =
+      'cooperacionyrelacionesinternacionales@uncp.edu.pe';
     process.env.SEED_ADMIN_PASSWORD = 'same-password';
     const hash = await bcrypt.hash('same-password', 4);
     findUnique.mockResolvedValue({ password: hash, is_active: true });
@@ -93,6 +98,8 @@ describe('SeedUsersService', () => {
   });
 
   it('reemplaza el hash si la credencial difiere', async () => {
+    process.env.SEED_ADMIN_EMAIL =
+      'cooperacionyrelacionesinternacionales@uncp.edu.pe';
     process.env.SEED_ADMIN_PASSWORD = 'new-password';
     const oldHash = await bcrypt.hash('old-password', 4);
     findUnique.mockResolvedValue({ password: oldHash, is_active: true });
@@ -110,6 +117,8 @@ describe('SeedUsersService', () => {
 
   it('habilita la cuenta única SSO sin contraseña cuando AUTH_MODE=microsoft', async () => {
     process.env.AUTH_MODE = 'microsoft';
+    process.env.SEED_ADMIN_EMAIL =
+      'cooperacionyrelacionesinternacionales@uncp.edu.pe';
 
     await service.onModuleInit();
 
