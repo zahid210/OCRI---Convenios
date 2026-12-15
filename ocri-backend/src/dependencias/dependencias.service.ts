@@ -21,12 +21,20 @@ function nombreNormalizado(value: string): string {
     .replace(/\p{Diacritic}/gu, '');
 }
 
+const DEPENDENCIAS_CACHE_TTL_MS = 5 * 60 * 1000;
+
 @Injectable()
 export class DependenciasService {
+  private allCache: { data: unknown; expiresAt: number } | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
   ) {}
+
+  invalidateCache(): void {
+    this.allCache = null;
+  }
 
   async create(dto: CreateDependenciaDto, actor?: AuditActor) {
     const existing = await this.prisma.dependencias.findFirst({
@@ -61,6 +69,7 @@ export class DependenciasService {
         },
       });
 
+      this.invalidateCache();
       return serializeBigInt(dependencia);
     } catch (error) {
       if (
@@ -76,10 +85,14 @@ export class DependenciasService {
   }
 
   async findAll(query?: { search?: string }) {
+    const term = query?.search?.trim();
+    if (!term && this.allCache && this.allCache.expiresAt > Date.now()) {
+      return this.allCache.data;
+    }
+
     const where: Prisma.dependenciasWhereInput = {};
 
-    if (query?.search) {
-      const term = query.search.trim();
+    if (term) {
       where.OR = [{ name: { contains: term } }, { code: { contains: term } }];
     }
 
@@ -88,7 +101,14 @@ export class DependenciasService {
       orderBy: [{ name: 'asc' }],
     });
 
-    return serializeBigInt(data);
+    const serialized = serializeBigInt(data);
+    if (!term) {
+      this.allCache = {
+        data: serialized,
+        expiresAt: Date.now() + DEPENDENCIAS_CACHE_TTL_MS,
+      };
+    }
+    return serialized;
   }
 
   async findOne(id: number) {
@@ -204,6 +224,7 @@ export class DependenciasService {
       changes: { creadas, actualizadas },
     });
 
+    this.invalidateCache();
     return {
       message: `Seed completado: ${creadas.length} creadas, ${actualizadas.length} actualizadas`,
     };
@@ -250,6 +271,7 @@ export class DependenciasService {
     }
 
     if (Object.keys(changes).length === 0) {
+      this.invalidateCache();
       return serializeBigInt(dependencia);
     }
 
@@ -268,6 +290,7 @@ export class DependenciasService {
         changes,
       });
 
+      this.invalidateCache();
       return serializeBigInt(updated);
     } catch (error) {
       if (
@@ -318,6 +341,7 @@ export class DependenciasService {
       },
     });
 
+    this.invalidateCache();
     return { message: 'Dependencia eliminada correctamente' };
   }
 }

@@ -20,7 +20,7 @@ interface NotificationsResponse {
   items: NotificationItem[];
 }
 
-const POLL_INTERVAL_MS = 15000;
+const POLL_INTERVAL_MS = 30000;
 
 const TYPE_META: Record<
   NotificationItem["type"],

@@ -20,6 +20,11 @@ const nextConfig: NextConfig = {
   // necesita node para servir toda la app (un solo puerto).
   output: "standalone",
 
+  // Caché de 24h para imágenes optimizadas por Next Image (logo y fondo login).
+  images: {
+    minimumCacheTTL: 86400,
+  },
+
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const csp = [
@@ -61,6 +66,26 @@ const nextConfig: NextConfig = {
           },
           { key: "Content-Security-Policy", value: csp },
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+        ],
+      },
+      // Caché HTTP de 24h (con revalidación en segundo plano de 7 días) para
+      // assets gráficos estáticos públicos (logo y fondo de /login).
+      {
+        source: "/logo-ocri.png",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
+      {
+        source: "/bg-ocri-login.jpg",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
         ],
       },
     ];
