@@ -6,7 +6,7 @@ export interface CurrentUser {
 }
 
 /**
- * Lee y parsea la cookie `user` (valor JSON que js-cookie guarda URL-encoded).
+ * Lee y parsea la cookie `user` (valor JSON que el proxy guarda URL-encoded).
  * Pensada para usarse en server components (p. ej. el layout), que sí ven las
  * cookies de la petición HTTP. Nunca debe usarse para leer cookies durante el
  * render de un componente cliente: en SSR no existe `document` y el HTML
@@ -29,46 +29,23 @@ export function parseUserCookie(raw: string | null | undefined): CurrentUser | n
     }
 }
 
-/** ¿Puede gestionar el flujo de propuestas/convenios hasta seguimiento? (admin o procesador) */
-export function canManage(user: CurrentUser | null | undefined): boolean {
-    return user?.role === 'admin' || user?.role === 'procesador';
-}
-
 /**
- * ¿Puede registrar nuevas propuestas? (admin, asistente o procesador).
- * El procesador también da de alta porque debe cubrir el registro cuando el
- * asistente no esté en la oficina. Debe coincidir con `CREATOR_ROLES` del
- * backend (ocri-backend/src/auth/role-sets.ts): el guard es la autoridad real,
- * pero si esta lista se queda atrás el botón simplemente no aparece.
+ * OCRI opera con una única cuenta institucional compartida sin distinción de
+ * roles: cualquier sesión autenticada tiene acceso completo al flujo.
  */
+export function canManage(user: CurrentUser | null | undefined): boolean {
+    return Boolean(user);
+}
+
 export function canCreate(user: CurrentUser | null | undefined): boolean {
-    return (
-        user?.role === 'admin' ||
-        user?.role === 'asistente' ||
-        user?.role === 'procesador'
-    );
+    return Boolean(user);
 }
 
-/** ¿Puede eliminar registros y gestionar usuarios? (solo admin) */
 export function isAdmin(user: CurrentUser | null | undefined): boolean {
-    return user?.role === 'admin';
+    return Boolean(user);
 }
 
-/** Ruta inicial por rol tras el login (y a dónde redirigir cuando no debe ver una página). */
-export const ROLE_HOMES: Record<string, string> = {
-    asistente: '/propuestas/create',
-    procesador: '/propuestas',
-    admin: '/dashboard',
-    viewer: '/dashboard',
-};
-
-export function roleHome(role: string | undefined): string {
-    return (role && ROLE_HOMES[role]) || '/dashboard';
+export function roleHome(_role?: string): string {
+    void _role;
+    return '/dashboard';
 }
-
-export const ROLE_LABELS: Record<string, string> = {
-    admin: 'Administrador',
-    procesador: 'Procesamiento y registro de propuestas',
-    asistente: 'Registro de propuestas',
-    viewer: 'Solo Lectura',
-};

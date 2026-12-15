@@ -37,6 +37,15 @@ services:
       DATABASE_URL: mariadb://${DB_USER:-ocri}:${DB_PASSWORD}@db:3306/${DB_NAME:-ocri}
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en .env (mínimo 32 caracteres)}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-}
+      # ─── Inicio de sesión con Microsoft Entra ID (correo institucional UNCP) ─
+      AUTH_MODE: ${AUTH_MODE:-local}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-uncp.edu.pe}
+      ALLOWED_MICROSOFT_EMAILS: ${ALLOWED_MICROSOFT_EMAILS:-}
+      MICROSOFT_ALLOWED_GROUP_ID: ${MICROSOFT_ALLOWED_GROUP_ID:-}
       # S3/OBS de Huawei es el único almacén de documentos: no hay espejo en
       # disco. Las credenciales son obligatorias y compose se niega a levantar el
       # backend si faltan, en lugar de dejar que la aplicación degrade en
@@ -50,13 +59,10 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
       S3_PRESIGN_TTL: ${S3_PRESIGN_TTL:-300}
       S3_PREFIX: ${S3_PREFIX:-OCRI_convenios}
-      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-ocri@uncp.edu.pe}
-      # Contraseñas de arranque OBLIGATORIAS y únicas por cuenta: sin ellas
-      # compose no arranca, para no dejar una instancia operativa con
-      # credenciales conocidas. Asistente y procesador usan variables distintas.
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Defina SEED_ADMIN_PASSWORD en .env (única por cuenta)}
-      SEED_DEMO_PASSWORD_1: ${SEED_DEMO_PASSWORD_1:?Defina SEED_DEMO_PASSWORD_1 en .env (contraseña del asistente)}
-      SEED_DEMO_PASSWORD_2: ${SEED_DEMO_PASSWORD_2:?Defina SEED_DEMO_PASSWORD_2 en .env (contraseña del procesador)}
+      # Cuenta única institucional de OCRI (sin roles ni cuentas demo).
+      # En AUTH_MODE=microsoft no requiere SEED_ADMIN_PASSWORD.
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-cooperacionyrelacionesinternacionales@uncp.edu.pe}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
@@ -93,6 +99,7 @@ services:
       TZ: America/Lima
       TRUST_PROXY: ${TRUST_PROXY:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       HOSTNAME: "0.0.0.0"
       # URL interna del backend: el proxy (src/proxy.ts) la usa para el login
       # (POST /api/auth/login) y emitir la sesión como cookie httpOnly. En

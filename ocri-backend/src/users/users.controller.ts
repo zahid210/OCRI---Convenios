@@ -42,7 +42,7 @@ export class UsersController {
     @Body() updateDto: UpdateUserDto,
     @Request() req: RequestWithUser,
   ) {
-    return this.usersService.update(id, updateDto, req.user);
+    return this.usersService.update(id, updateDto, req.user, req.user?.id);
   }
 
   @Put(':id')
@@ -51,7 +51,7 @@ export class UsersController {
     @Body() updateDto: UpdateUserDto,
     @Request() req: RequestWithUser,
   ) {
-    return this.usersService.update(id, updateDto, req.user);
+    return this.usersService.update(id, updateDto, req.user, req.user?.id);
   }
 
   @Delete(':id')

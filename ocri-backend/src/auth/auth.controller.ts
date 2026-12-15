@@ -11,12 +11,18 @@ import type { Request as ExpressRequest } from 'express';
 import { AuthService } from './auth.service';
 import type { LoginContext } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import {
+  MicrosoftAuthorizeDto,
+  MicrosoftExchangeDto,
+} from './dto/microsoft.dto';
 import { Public } from './decorators/public.decorator';
 
 export interface AuthenticatedUser {
   id: number;
   email: string;
   role: string;
+  jti?: string;
+  exp?: number;
 }
 
 interface RequestWithUser extends ExpressRequest {
@@ -63,6 +69,43 @@ export class AuthController {
     return this.authService.login(loginDto, clientContext(req));
   }
 
+  /** Métodos de ingreso habilitados (la pantalla /login decide qué mostrar). */
+  @Public()
+  @Get('providers')
+  providers() {
+    return this.authService.getProviders();
+  }
+
+  /**
+   * Inicio de sesión con Microsoft. Estos dos endpoints los consume SOLO el
+   * proxy del frontend por la red interna (el proxy bloquea su acceso desde
+   * el navegador): el `state`, `nonce` y `code_verifier` se generan y guardan
+   * en una cookie httpOnly firmada del lado del proxy.
+   */
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @Post('microsoft/authorize')
+  microsoftAuthorize(@Body() dto: MicrosoftAuthorizeDto) {
+    return this.authService.getMicrosoftAuthorizeUrl({
+      state: dto.state,
+      nonce: dto.nonce,
+      codeChallenge: dto.code_challenge,
+    });
+  }
+
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @Post('microsoft/exchange')
+  async microsoftExchange(
+    @Body() dto: MicrosoftExchangeDto,
+    @Request() req: RequestWithUser,
+  ) {
+    return this.authService.loginWithMicrosoft(
+      { code: dto.code, codeVerifier: dto.code_verifier, nonce: dto.nonce },
+      clientContext(req),
+    );
+  }
+
   /**
    * Logout real: incrementa `token_version` para invalidar el JWT actual y
    * todos los emitidos para esta cuenta. El proxy del frontend invoca este
@@ -71,12 +114,21 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Post('logout')
   async logout(@Request() req: RequestWithUser) {
-    await this.authService.revokeSession(req.user.id, clientContext(req));
+    await this.authService.revokeSession(
+      req.user.id,
+      clientContext(req),
+      req.user.jti,
+      req.user.exp,
+    );
     return { message: 'Sesión cerrada correctamente.' };
   }
 
   @Get('me')
   getProfile(@Request() req: RequestWithUser): AuthenticatedUser {
-    return req.user;
+    return {
+      id: req.user.id,
+      email: req.user.email,
+      role: req.user.role,
+    };
   }
 }

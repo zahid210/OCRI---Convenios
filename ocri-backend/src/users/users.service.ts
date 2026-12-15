@@ -10,6 +10,11 @@ import { Prisma, user_role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditActor, AuditService } from '../audit/audit.service';
 import { BCRYPT_ROUNDS } from '../auth/auth.constants';
+import {
+  getAllowedEmailDomains,
+  getAuthMode,
+  isAllowedEmailDomain,
+} from '../auth/auth-config';
 import { serializeBigInt } from '../common/process.constants';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -20,6 +25,30 @@ interface UserFilters {
   per_page?: string | number;
   role?: string;
 }
+
+const USER_PUBLIC_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  role: true,
+  is_active: true,
+  microsoft_oid: true,
+  last_login_at: true,
+  created_at: true,
+  updated_at: true,
+} as const;
+
+type PublicUserRow = {
+  id: bigint;
+  name: string;
+  email: string;
+  role: user_role;
+  is_active?: boolean;
+  microsoft_oid?: string | null;
+  last_login_at?: Date | null;
+  created_at: Date | null;
+  updated_at: Date | null;
+};
 
 @Injectable()
 export class UsersService {
@@ -40,9 +69,49 @@ export class UsersService {
     });
   }
 
+  async findByMicrosoftOid(oid: string) {
+    return this.prisma.users.findUnique({
+      where: { microsoft_oid: oid },
+    });
+  }
+
+  /**
+   * Registra un ingreso exitoso. En el primer ingreso con Microsoft vincula el
+   * Object ID de Entra ID a la cuenta (solo si aún no tenía uno).
+   */
+  async recordLogin(id: number, microsoftOid?: string) {
+    await this.prisma.users.update({
+      where: { id: BigInt(id) },
+      data: {
+        last_login_at: new Date(),
+        ...(microsoftOid ? { microsoft_oid: microsoftOid } : {}),
+      },
+    });
+  }
+
   /** Normaliza correos (trim + minúsculas) de forma consistente en altas/cambios. */
   private static normalizeEmail(email: string): string {
     return email.trim().toLowerCase();
+  }
+
+  private static toPublicUser(row: PublicUserRow) {
+    const { microsoft_oid, ...rest } = row;
+    return serializeBigInt({
+      ...rest,
+      is_active: row.is_active ?? true,
+      microsoft_linked: Boolean(microsoft_oid),
+    });
+  }
+
+  private static assertAllowedEmail(email: string): void {
+    if (getAuthMode() === 'microsoft' && !isAllowedEmailDomain(email)) {
+      const domains = getAllowedEmailDomains()
+        .map((d) => `@${d}`)
+        .join(', ');
+      throw new BadRequestException(
+        `Solo se permiten correos institucionales (${domains}).`,
+      );
+    }
   }
 
   /**
@@ -81,14 +150,7 @@ export class UsersService {
       this.prisma.users.count({ where }),
       this.prisma.users.findMany({
         where,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          created_at: true,
-          updated_at: true,
-        },
+        select: USER_PUBLIC_SELECT,
         orderBy: { id: 'asc' },
         skip,
         take: perPage,
@@ -96,7 +158,7 @@ export class UsersService {
     ]);
 
     return {
-      data: serializeBigInt(data),
+      data: data.map((row) => UsersService.toPublicUser(row)),
       meta: {
         total,
         page,
@@ -108,6 +170,13 @@ export class UsersService {
 
   async create(dto: CreateUserDto, actor?: AuditActor) {
     const email = UsersService.normalizeEmail(dto.email);
+    UsersService.assertAllowedEmail(email);
+
+    if (!dto.password && getAuthMode() === 'local') {
+      throw new BadRequestException(
+        'La contraseña es requerida cuando el inicio de sesión es local.',
+      );
+    }
 
     const existing = await this.prisma.users.findUnique({
       where: { email },
@@ -117,7 +186,9 @@ export class UsersService {
       throw new ConflictException('Ya existe un usuario con ese correo.');
     }
 
-    const hashedPassword = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
+    const hashedPassword = dto.password
+      ? await bcrypt.hash(dto.password, BCRYPT_ROUNDS)
+      : null;
 
     try {
       const user = await this.prisma.users.create({
@@ -126,16 +197,10 @@ export class UsersService {
           email,
           password: hashedPassword,
           role: dto.role as user_role,
-          password_changed_at: new Date(),
+          is_active: true,
+          password_changed_at: hashedPassword ? new Date() : null,
         },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          created_at: true,
-          updated_at: true,
-        },
+        select: USER_PUBLIC_SELECT,
       });
 
       await this.audit?.record({
@@ -151,7 +216,7 @@ export class UsersService {
         },
       });
 
-      return serializeBigInt(user);
+      return UsersService.toPublicUser(user);
     } catch (err) {
       // La comprobación previa no basta: dos altas simultáneas del mismo correo
       // pasan el findUnique y solo una gana en la BD. El P2002 se traduce a 409
@@ -163,7 +228,20 @@ export class UsersService {
     }
   }
 
-  async update(id: number, dto: UpdateUserDto, actor?: AuditActor) {
+  async update(
+    id: number,
+    dto: UpdateUserDto,
+    actor?: AuditActor,
+    requestingUserId?: number,
+  ) {
+    if (
+      requestingUserId &&
+      id === requestingUserId &&
+      dto.is_active === false
+    ) {
+      throw new BadRequestException('No puedes desactivar tu propia cuenta.');
+    }
+
     const user = await this.prisma.users.findUnique({
       where: { id: BigInt(id) },
     });
@@ -174,6 +252,7 @@ export class UsersService {
 
     if (dto.email) {
       const email = UsersService.normalizeEmail(dto.email);
+      UsersService.assertAllowedEmail(email);
       if (email !== user.email) {
         const existing = await this.prisma.users.findUnique({
           where: { email },
@@ -184,17 +263,20 @@ export class UsersService {
       }
     }
 
-    // Solo hay riesgo de dejar el sistema sin admin cuando se degrada a un
-    // admin a otro rol. Se resuelve dentro de una transacción con bloqueo (ver
-    // más abajo), para que dos degradaciones simultáneas no pasen ambas.
+    const wasActive = user.is_active ?? true;
     const demotingAdmin =
       user.role === 'admin' && dto.role !== undefined && dto.role !== user.role;
+    const deactivatingAdmin =
+      user.role === 'admin' && wasActive && dto.is_active === false;
+    const needsAdminLock = wasActive && (demotingAdmin || deactivatingAdmin);
 
     const data: {
       name?: string;
       email?: string;
       role?: user_role;
       password?: string;
+      microsoft_oid?: null;
+      is_active?: boolean;
       token_version?: { increment: number };
       password_changed_at?: Date;
       updated_at?: Date;
@@ -203,14 +285,24 @@ export class UsersService {
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.email !== undefined) {
       data.email = UsersService.normalizeEmail(dto.email);
-      // Un cambio de correo también exige nueva sesión: rota el token_version.
-      if (data.email !== user.email) data.token_version = { increment: 1 };
+      // Un cambio de correo exige nueva sesión y limpia el vínculo Microsoft
+      // previo para que el nuevo correo vincule su propia identidad Entra ID.
+      if (data.email !== user.email) {
+        data.token_version = { increment: 1 };
+        data.microsoft_oid = null;
+      }
     }
     if (dto.role !== undefined) data.role = dto.role as user_role;
     if (dto.role !== undefined && dto.role !== user.role) {
       // Un cambio de rol debe reflejarse en las próximas peticiones: invalida
       // las sesiones actuales en lugar de esperar a que expiren (8h).
       data.token_version = { increment: 1 };
+    }
+    if (dto.is_active !== undefined && dto.is_active !== wasActive) {
+      data.is_active = dto.is_active;
+      if (!dto.is_active) {
+        data.token_version = { increment: 1 };
+      }
     }
     if (dto.password) {
       data.password = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
@@ -219,17 +311,8 @@ export class UsersService {
       data.password_changed_at = new Date();
     }
 
-    const select = {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      created_at: true,
-      updated_at: true,
-    } as const;
-
     try {
-      const updated = demotingAdmin
+      const updated = needsAdminLock
         ? await this.prisma.$transaction(async (tx) => {
             // FOR UPDATE serializa a los que intentan quitar admins a la vez:
             // el segundo espera al primero y vuelve a contar con el estado ya
@@ -237,19 +320,21 @@ export class UsersService {
             const admins = await UsersService.countAdminsLocked(tx);
             if (admins <= 1) {
               throw new BadRequestException(
-                'No se puede cambiar el rol del último administrador del sistema.',
+                deactivatingAdmin
+                  ? 'No se puede desactivar al último administrador activo del sistema.'
+                  : 'No se puede cambiar el rol del último administrador del sistema.',
               );
             }
             return tx.users.update({
               where: { id: BigInt(id) },
               data,
-              select,
+              select: USER_PUBLIC_SELECT,
             });
           })
         : await this.prisma.users.update({
             where: { id: BigInt(id) },
             data,
-            select,
+            select: USER_PUBLIC_SELECT,
           });
 
       const changes: Record<string, { before: unknown; after: unknown }> = {};
@@ -261,6 +346,9 @@ export class UsersService {
       }
       if (updated.role !== user.role) {
         changes.role = { before: user.role, after: updated.role };
+      }
+      if (dto.is_active !== undefined && dto.is_active !== wasActive) {
+        changes.is_active = { before: wasActive, after: dto.is_active };
       }
       if (dto.password) {
         changes.password = { before: '***', after: '*** (actualizada)' };
@@ -277,7 +365,7 @@ export class UsersService {
         });
       }
 
-      return serializeBigInt(updated);
+      return UsersService.toPublicUser(updated);
     } catch (err) {
       if (UsersService.isUniqueViolation(err)) {
         throw new ConflictException('Ya existe un usuario con ese correo.');
@@ -341,7 +429,7 @@ export class UsersService {
     tx: Prisma.TransactionClient,
   ): Promise<number> {
     const rows = await tx.$queryRaw<Array<{ id: bigint }>>`
-      SELECT id FROM users WHERE role = 'admin' FOR UPDATE`;
+      SELECT id FROM users WHERE role = 'admin' AND is_active = true FOR UPDATE`;
     return rows.length;
   }
 

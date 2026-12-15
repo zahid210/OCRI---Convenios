@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import {
+    createHash,
+    createHmac,
+    randomBytes,
+    timingSafeEqual,
+} from "node:crypto";
 import { roleHome } from "@/lib/auth";
 
 // ── Cookies de sesión ─────────────────────────────────────────────────────
@@ -12,6 +17,22 @@ import { roleHome } from "@/lib/auth";
 // verificado, nunca de esa cookie.
 const SESSION_COOKIE = "access_token";
 const USER_COOKIE = "user";
+const OAUTH_STATE_COOKIE = "ocri_oauth_state";
+const OAUTH_STATE_TTL_SECONDS = 10 * 60;
+
+const KNOWN_SSO_ERRORS = new Set([
+    "sso_disabled",
+    "sso_invalid",
+    "sso_domain",
+    "sso_group",
+    "sso_not_authorized",
+    "sso_inactive",
+    "sso_account_mismatch",
+    "sso_unavailable",
+    "sso_cancelled",
+    "sso_state_invalid",
+    "sso_provider_error",
+]);
 
 // Duración de la cookie = duración del JWT (JWT_EXPIRES_IN: '8h' en
 // ocri-backend/src/auth/auth.module.ts). Si cambia uno, debe cambiar el otro.
@@ -63,7 +84,6 @@ const protectedPrefixes = [
     "/institutions",
     "/dependencias",
     "/reports",
-    "/users",
 ];
 
 /** Claims que nos interesan del JWT emitido por el backend. */
@@ -160,31 +180,9 @@ function verifyJwt(token: string): JwtClaims | null {
     return claims;
 }
 
-// ¿Puede `role` entrar a `pathname`? (además del requisito de token)
-function roleAllowed(role: string | undefined, pathname: string): boolean {
-    if (role === "admin") return true;
-
-    // Asistente (registro de propuestas): SOLO el alta.
-    if (role === "asistente") {
-        return pathname === "/propuestas/create" || pathname.startsWith("/propuestas/create/");
-    }
-
-    // Procesador: el flujo completo, gestión institucional y el alta de
-    // propuestas, para cubrir el registro cuando el asistente no esté. Sin administración.
-    if (role === "procesador") {
-        if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) return false;
-        if (pathname === "/reports" || pathname.startsWith("/reports/")) return false;
-        return pathname !== "/users" && !pathname.startsWith("/users/");
-    }
-
-    // Viewer: solo lectura de convenios formalizados (sin propuestas en trámite ni administración).
-    if (role === "viewer") {
-        if (pathname === "/propuestas" || pathname.startsWith("/propuestas/")) return false;
-        if (pathname === "/dependencias" || pathname.startsWith("/dependencias/")) return false;
-        return pathname !== "/users" && !pathname.startsWith("/users/");
-    }
-
-    return false;
+// Cuenta única institucional de OCRI (sin roles): cualquier sesión válida accede a todo.
+function roleAllowed(role: string | undefined): boolean {
+    return Boolean(role);
 }
 
 function isSecureRequest(request: NextRequest): boolean {
@@ -198,6 +196,301 @@ function isSecureRequest(request: NextRequest): boolean {
         return proto?.toLowerCase() === "https";
     }
     return false;
+}
+
+/**
+ * Construye una URL absoluta hacia la propia aplicación respetando el dominio
+ * público configurado (`APP_PUBLIC_URL`) o los headers del reverse proxy de OTI.
+ */
+function buildPublicUrl(request: NextRequest, pathAndQuery: string): URL {
+    const envUrl = process.env.APP_PUBLIC_URL?.trim().replace(/\/+$/, "");
+    if (envUrl) {
+        return new URL(pathAndQuery, `${envUrl}/`);
+    }
+    if (process.env.TRUST_PROXY === "true") {
+        const host = request.headers
+            .get("x-forwarded-host")
+            ?.split(",")[0]
+            ?.trim();
+        const proto =
+            request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+            (isSecureRequest(request) ? "https" : "http");
+        if (host) {
+            return new URL(pathAndQuery, `${proto}://${host}/`);
+        }
+    }
+    return new URL(pathAndQuery, request.url);
+}
+
+interface OAuthStatePayload {
+    state: string;
+    nonce: string;
+    code_verifier: string;
+    exp: number;
+}
+
+function signOAuthState(payload: OAuthStatePayload): string | null {
+    const secret = process.env.JWT_SECRET;
+    if (!secret) return null;
+    const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
+        "base64url",
+    );
+    const sig = createHmac("sha256", secret)
+        .update(`oauth:${encoded}`)
+        .digest("base64url");
+    return `${encoded}.${sig}`;
+}
+
+function verifyOAuthState(raw: string | undefined): OAuthStatePayload | null {
+    const secret = process.env.JWT_SECRET;
+    if (!secret || !raw) return null;
+    const dot = raw.indexOf(".");
+    if (dot <= 0) return null;
+    const encoded = raw.slice(0, dot);
+    const providedStr = raw.slice(dot + 1);
+    const expected = createHmac("sha256", secret)
+        .update(`oauth:${encoded}`)
+        .digest();
+    let provided: Buffer;
+    try {
+        provided = base64UrlToBuffer(providedStr);
+    } catch {
+        return null;
+    }
+    if (expected.length !== provided.length) return null;
+    if (!timingSafeEqual(expected, provided)) return null;
+
+    let parsed: OAuthStatePayload;
+    try {
+        parsed = JSON.parse(
+            base64UrlToBuffer(encoded).toString("utf8"),
+        ) as OAuthStatePayload;
+    } catch {
+        return null;
+    }
+    if (
+        !parsed.state ||
+        !parsed.nonce ||
+        !parsed.code_verifier ||
+        typeof parsed.exp !== "number" ||
+        parsed.exp <= Date.now()
+    ) {
+        return null;
+    }
+    return parsed;
+}
+
+function clearOAuthStateCookie(
+    response: NextResponse,
+    request: NextRequest,
+): NextResponse {
+    response.cookies.set(OAUTH_STATE_COOKIE, "", {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isSecureRequest(request),
+        path: "/api/auth/microsoft",
+        maxAge: 0,
+    });
+    return response;
+}
+
+function setSessionCookies(
+    response: NextResponse,
+    request: NextRequest,
+    accessToken: string,
+    user: unknown,
+): NextResponse {
+    const secure = isSecureRequest(request);
+    response.cookies.set(SESSION_COOKIE, accessToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure,
+        path: "/",
+        maxAge: SESSION_TTL_SECONDS,
+    });
+    // `ResponseCookies.set()` ya URL-encoda el valor; `parseUserCookie`
+    // (lib/auth.ts) decodifica una vez. Pasamos el JSON crudo, igual que hacía
+    // js-cookie antes del refactor httpOnly.
+    response.cookies.set(USER_COOKIE, JSON.stringify(user), {
+        // Legible por la UI (muestra el nombre); sin peso en autorización.
+        sameSite: "lax",
+        secure,
+        path: "/",
+        maxAge: SESSION_TTL_SECONDS,
+    });
+    return response;
+}
+
+function redirectLoginWithError(
+    request: NextRequest,
+    rawCode: string,
+): NextResponse {
+    const safeCode = KNOWN_SSO_ERRORS.has(rawCode) ? rawCode : "sso_invalid";
+    const response = NextResponse.redirect(
+        buildPublicUrl(request, `/login?error=${safeCode}`),
+    );
+    return clearOAuthStateCookie(response, request);
+}
+
+/**
+ * GET /api/auth/microsoft/login: inicia el flujo OIDC con PKCE S256 y redirige
+ * al navegador a Microsoft Entra ID (correo institucional UNCP).
+ */
+async function handleMicrosoftLogin(
+    request: NextRequest,
+): Promise<NextResponse> {
+    const backend = backendUrl();
+    if (!backend) {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
+    const state = randomBytes(32).toString("base64url");
+    const nonce = randomBytes(32).toString("base64url");
+    const codeVerifier = randomBytes(48).toString("base64url");
+    const codeChallenge = createHash("sha256")
+        .update(codeVerifier)
+        .digest("base64url");
+
+    const signedCookie = signOAuthState({
+        state,
+        nonce,
+        code_verifier: codeVerifier,
+        exp: Date.now() + OAUTH_STATE_TTL_SECONDS * 1000,
+    });
+    if (!signedCookie) {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
+    let upstream: Response;
+    try {
+        upstream = await fetch(`${backend}/api/auth/microsoft/authorize`, {
+            method: "POST",
+            headers: buildForwardedHeaders(request, {
+                "content-type": "application/json",
+            }),
+            body: JSON.stringify({
+                state,
+                nonce,
+                code_challenge: codeChallenge,
+            }),
+            signal: AbortSignal.timeout(10_000),
+        });
+    } catch {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
+    if (!upstream.ok) {
+        const errBody = (await upstream.json().catch(() => ({}))) as {
+            error?: string;
+        };
+        return redirectLoginWithError(
+            request,
+            errBody.error || "sso_unavailable",
+        );
+    }
+
+    const payload = (await upstream.json().catch(() => ({}))) as {
+        url?: string;
+    };
+    if (!payload.url || !payload.url.startsWith("https://login.microsoftonline.com/")) {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
+    const response = NextResponse.redirect(payload.url);
+    response.cookies.set(OAUTH_STATE_COOKIE, signedCookie, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isSecureRequest(request),
+        path: "/api/auth/microsoft",
+        maxAge: OAUTH_STATE_TTL_SECONDS,
+    });
+    return response;
+}
+
+/**
+ * GET /api/auth/microsoft/callback: recibe el código devuelto por Microsoft,
+ * verifica `state` contra la cookie firmada, canjea el código en el backend y
+ * emite las cookies de sesión httpOnly.
+ */
+async function handleMicrosoftCallback(
+    request: NextRequest,
+): Promise<NextResponse> {
+    const providerError = request.nextUrl.searchParams.get("error");
+    if (providerError) {
+        return redirectLoginWithError(
+            request,
+            providerError === "access_denied"
+                ? "sso_cancelled"
+                : "sso_provider_error",
+        );
+    }
+
+    const code = request.nextUrl.searchParams.get("code");
+    const state = request.nextUrl.searchParams.get("state");
+    const saved = verifyOAuthState(
+        request.cookies.get(OAUTH_STATE_COOKIE)?.value,
+    );
+
+    if (!code || !state || !saved) {
+        return redirectLoginWithError(request, "sso_state_invalid");
+    }
+
+    const expectedStateBuf = Buffer.from(saved.state, "utf8");
+    const providedStateBuf = Buffer.from(state, "utf8");
+    if (
+        expectedStateBuf.length !== providedStateBuf.length ||
+        !timingSafeEqual(expectedStateBuf, providedStateBuf)
+    ) {
+        return redirectLoginWithError(request, "sso_state_invalid");
+    }
+
+    const backend = backendUrl();
+    if (!backend) {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
+    let upstream: Response;
+    try {
+        upstream = await fetch(`${backend}/api/auth/microsoft/exchange`, {
+            method: "POST",
+            headers: buildForwardedHeaders(request, {
+                "content-type": "application/json",
+            }),
+            body: JSON.stringify({
+                code,
+                code_verifier: saved.code_verifier,
+                nonce: saved.nonce,
+            }),
+            signal: AbortSignal.timeout(15_000),
+        });
+    } catch {
+        return redirectLoginWithError(request, "sso_unavailable");
+    }
+
+    if (!upstream.ok) {
+        const errBody = (await upstream.json().catch(() => ({}))) as {
+            error?: string;
+        };
+        return redirectLoginWithError(request, errBody.error || "sso_invalid");
+    }
+
+    const payload = (await upstream.json().catch(() => ({}))) as {
+        access_token?: string;
+        user?: { role?: string };
+    };
+    if (!payload.access_token || !payload.user) {
+        return redirectLoginWithError(request, "sso_invalid");
+    }
+
+    const home = roleHome(payload.user.role);
+    const response = NextResponse.redirect(buildPublicUrl(request, home));
+    clearOAuthStateCookie(response, request);
+    return setSessionCookies(
+        response,
+        request,
+        payload.access_token,
+        payload.user,
+    );
 }
 
 /** Vacia las cookies de sesión en la respuesta (token inválido o caducado). */
@@ -391,28 +684,13 @@ async function handleLogin(request: NextRequest): Promise<NextResponse> {
         );
     }
 
-    // `secure` cuando llega por HTTPS directo, detrás de proxy TLS o por env.
-    const secure = isSecureRequest(request);
-
     const response = NextResponse.json({ user: payload.user });
-    response.cookies.set(SESSION_COOKIE, payload.access_token, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure,
-        path: "/",
-        maxAge: SESSION_TTL_SECONDS,
-    });
-    // `ResponseCookies.set()` ya URL-encoda el valor; `parseUserCookie`
-    // (lib/auth.ts) decodifica una vez. Pasamos el JSON crudo, igual que hacía
-    // js-cookie antes del refactor httpOnly.
-    response.cookies.set(USER_COOKIE, JSON.stringify(payload.user), {
-        // Legible por la UI (muestra el nombre); sin peso en autorización.
-        sameSite: "lax",
-        secure,
-        path: "/",
-        maxAge: SESSION_TTL_SECONDS,
-    });
-    return response;
+    return setSessionCookies(
+        response,
+        request,
+        payload.access_token,
+        payload.user,
+    );
 }
 
 /**
@@ -509,6 +787,22 @@ export function proxy(request: NextRequest) {
         if (pathname === "/api/auth/login" && request.method === "POST") {
             return handleLogin(request);
         }
+        if (pathname === "/api/auth/microsoft/login" && request.method === "GET") {
+            return handleMicrosoftLogin(request);
+        }
+        if (pathname === "/api/auth/microsoft/callback" && request.method === "GET") {
+            return handleMicrosoftCallback(request);
+        }
+        // Endpoints internos de Microsoft: solo los invoca este proxy por red interna.
+        if (
+            pathname === "/api/auth/microsoft/authorize" ||
+            pathname === "/api/auth/microsoft/exchange"
+        ) {
+            return NextResponse.json(
+                { message: "No encontrado." },
+                { status: 404 },
+            );
+        }
         if (pathname === "/api/auth/logout") {
             if (request.method !== "POST") {
                 return NextResponse.json(
@@ -529,28 +823,35 @@ export function proxy(request: NextRequest) {
         (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
     );
 
+    // La gestión de usuarios/roles fue retirada: redirigir /users al inicio.
+    if (pathname === "/users" || pathname.startsWith("/users/")) {
+        return NextResponse.redirect(
+            buildPublicUrl(request, claims ? "/dashboard" : "/login"),
+        );
+    }
+
     // Sin sesión válida en ruta protegida: a login (y se limpian cookies
     // inválidas para que no vuelvan a mandarse en cada petición).
     if (isProtected && !claims) {
-        const response = NextResponse.redirect(new URL("/login", request.url));
+        const response = NextResponse.redirect(buildPublicUrl(request, "/login"));
         return token ? clearSession(response, request) : response;
     }
 
     const home = roleHome(claims?.role);
 
-    // Raíz con sesión: a la pantalla de inicio del rol
+    // Raíz con sesión: a la pantalla de inicio
     if (pathname === "/" && claims) {
-        return NextResponse.redirect(new URL(home, request.url));
+        return NextResponse.redirect(buildPublicUrl(request, home));
     }
 
     // Si ya tiene sesión activa y quiere entrar al login, redirigir a su inicio
     if (pathname === "/login" && claims) {
-        return NextResponse.redirect(new URL(home, request.url));
+        return NextResponse.redirect(buildPublicUrl(request, home));
     }
 
-    // Restricción por rol: si la página no le corresponde, va a su inicio
-    if (isProtected && claims && !roleAllowed(claims.role, pathname) && pathname !== home) {
-        return NextResponse.redirect(new URL(home, request.url));
+    // Restricción de sesión: si la página no le corresponde, va a su inicio
+    if (isProtected && claims && !roleAllowed(claims.role) && pathname !== home) {
+        return NextResponse.redirect(buildPublicUrl(request, home));
     }
 
     return NextResponse.next();

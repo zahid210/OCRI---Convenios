@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -46,4 +47,9 @@ export class UpdateUserDto {
     message: 'La contraseña no puede contener solo espacios en blanco',
   })
   password?: string;
+
+  /** Habilita o deshabilita el ingreso de la cuenta (conserva el historial). */
+  @IsOptional()
+  @IsBoolean({ message: 'El estado debe ser verdadero o falso' })
+  is_active?: boolean;
 }

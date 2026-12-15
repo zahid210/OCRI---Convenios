@@ -9,14 +9,10 @@ describe('SeedUsersService', () => {
   const findUnique = jest.fn();
 
   const seedKeys = [
+    'AUTH_MODE',
     'SEED_ADMIN_PASSWORD',
     'SEED_ADMIN_EMAIL',
-    'SEED_DEMO_PASSWORD_1',
-    'SEED_DEMO_PASSWORD_2',
-    'SEED_DEMO_EMAIL_1',
-    'SEED_DEMO_EMAIL_2',
-    'SEED_DEMO_NAME_1',
-    'SEED_DEMO_NAME_2',
+    'SEED_ADMIN_NAME',
   ];
 
   const original: Record<string, string | undefined> = {};
@@ -37,7 +33,6 @@ describe('SeedUsersService', () => {
   beforeEach(async () => {
     for (const key of seedKeys) delete process.env[key];
     upsert.mockReset();
-    // Por defecto el usuario no existe, así que se sigue creando.
     findUnique.mockReset();
     findUnique.mockResolvedValue(null);
     const module = await Test.createTestingModule({
@@ -52,158 +47,94 @@ describe('SeedUsersService', () => {
     service = module.get(SeedUsersService);
   });
 
-  it('no toca la base si faltan las variables de seed', async () => {
+  it('no toca la base en modo local si SEED_ADMIN_PASSWORD está vacía', async () => {
     await service.onModuleInit();
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it('aplica contraseñas de seed únicas y encriptadas a admin y a los dos demos', async () => {
-    process.env.SEED_ADMIN_PASSWORD = 'admin-pass';
-    process.env.SEED_DEMO_PASSWORD_1 = 'asistente-pass';
-    process.env.SEED_DEMO_PASSWORD_2 = 'procesador-pass';
+  it('sincroniza la cuenta única oficial de OCRI con contraseña encriptada', async () => {
+    process.env.SEED_ADMIN_PASSWORD = 'admin-unique-pass-1';
+
     await service.onModuleInit();
 
-    expect(upsert).toHaveBeenCalledTimes(3);
-
-    const calls = upsert.mock.calls as Array<
-      Array<{
-        where: { email: string };
-        update: { password: string };
-        create?: { name: string; role: string };
-      }>
-    >;
-    const byEmail = new Map(calls.map(([args]) => [args.where.email, args]));
-
-    expect(byEmail.get('ocri@uncp.edu.pe')).toBeDefined();
-    expect(byEmail.get('jesus@uncp.edu.pe')).toBeDefined();
-    expect(byEmail.get('berna@uncp.edu.pe')).toBeDefined();
-
-    // La contraseña se persiste encriptada, nunca en claro.
-    const admin = byEmail.get('ocri@uncp.edu.pe')!;
-    expect(admin.update.password).not.toBe('admin-pass');
-    await expect(
-      bcrypt.compare('admin-pass', admin.update.password),
-    ).resolves.toBe(true);
-
-    const jesus = byEmail.get('jesus@uncp.edu.pe')!;
-    await expect(
-      bcrypt.compare('asistente-pass', jesus.update.password),
-    ).resolves.toBe(true);
-
-    const berna = byEmail.get('berna@uncp.edu.pe')!;
-    await expect(
-      bcrypt.compare('procesador-pass', berna.update.password),
-    ).resolves.toBe(true);
-
-    // Nunca comparten credencial entre cuentas.
-    expect(jesus.update.password).not.toBe(berna.update.password);
-  });
-
-  it('usa los nombres/emails por defecto y roles correctos', async () => {
-    process.env.SEED_ADMIN_PASSWORD = 'p1';
-    process.env.SEED_DEMO_PASSWORD_1 = 'p2';
-    process.env.SEED_DEMO_PASSWORD_2 = 'p3';
-    await service.onModuleInit();
-
-    const calls = upsert.mock.calls as Array<
-      Array<{
-        where: { email: string };
-        update: unknown;
-        create?: { name: string; role: string };
-      }>
-    >;
-    const createByEmail = new Map(
-      calls
-        .filter(([args]) => args.create)
-        .map(([args]) => [args.where.email, args.create!]),
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const call = (
+      upsert.mock.calls[0] as [
+        {
+          where: { email: string };
+          create: {
+            email: string;
+            name: string;
+            role: string;
+            password: string;
+          };
+          update: { password: string };
+        },
+      ]
+    )[0];
+    expect(call.where.email).toBe(
+      'cooperacionyrelacionesinternacionales@uncp.edu.pe',
     );
-
-    const admin = createByEmail.get('ocri@uncp.edu.pe')!;
-    expect(admin).toMatchObject({ name: 'Administrador OCRI', role: 'admin' });
-    expect(createByEmail.get('jesus@uncp.edu.pe')).toMatchObject({
-      role: 'asistente',
-    });
-    expect(createByEmail.get('berna@uncp.edu.pe')!).toMatchObject({
-      role: 'procesador',
-    });
-  });
-
-  it('respeta sobrescrituras por entorno (emails y nombres)', async () => {
-    process.env.SEED_ADMIN_PASSWORD = 'p1';
-    process.env.SEED_DEMO_PASSWORD_1 = 'p2';
-    process.env.SEED_DEMO_PASSWORD_2 = 'p3';
-    process.env.SEED_ADMIN_EMAIL = 'admin@x.pe';
-    process.env.SEED_DEMO_EMAIL_2 = 'otra@x.pe';
-    process.env.SEED_DEMO_NAME_2 = 'OtroNombre';
-    await service.onModuleInit();
-
-    const calls = upsert.mock.calls as Array<
-      Array<{
-        where: { email: string };
-        update: unknown;
-        create?: { name: string };
-      }>
-    >;
-    const createByEmail = new Map(
-      calls
-        .filter(([args]) => args.create)
-        .map(([args]) => [args.where.email, args.create!]),
-    );
-
-    expect(createByEmail.get('admin@x.pe')).toMatchObject({
-      name: 'Administrador OCRI',
-    });
-    expect(createByEmail.get('otra@x.pe')).toMatchObject({
-      name: 'OtroNombre',
-    });
-  });
-
-  it('si la contraseña de seed está vacía no persiste nada', async () => {
-    process.env.SEED_ADMIN_PASSWORD = '';
-    await service.onModuleInit();
-    expect(upsert).not.toHaveBeenCalled();
+    expect(call.create.name).toBe('OCRI - UNCP');
+    expect(call.create.role).toBe('admin');
+    await expect(
+      bcrypt.compare('admin-unique-pass-1', call.create.password),
+    ).resolves.toBe(true);
   });
 
   it('no reescribe si la credencial ya coincide (idempotencia)', async () => {
-    process.env.SEED_ADMIN_PASSWORD = 'admin-pass';
-
-    // Los tres usuarios ya existen con esa misma contraseña.
-    findUnique.mockResolvedValue({
-      password: await bcrypt.hash('admin-pass', 4),
-    });
+    process.env.SEED_ADMIN_PASSWORD = 'same-password';
+    const hash = await bcrypt.hash('same-password', 4);
+    findUnique.mockResolvedValue({ password: hash, is_active: true });
 
     await service.onModuleInit();
 
-    // Evita la carrera "Record has changed since last read" y el hasheo inútil.
     expect(upsert).not.toHaveBeenCalled();
   });
 
-  it('reemplaza el hash aunque exista usuario si la credencial difiere', async () => {
-    process.env.SEED_ADMIN_PASSWORD = 'admin-pass';
-    process.env.SEED_DEMO_PASSWORD_1 = 'demo-a-pass';
-    process.env.SEED_DEMO_PASSWORD_2 = 'demo-b-pass';
-
-    // caso real: una credencial previa conocida no debe coincidir con la del
-    // entorno, por lo que se reescribe.
-    const ajeno = await bcrypt.hash('otra-credencial-previa', 4);
-    findUnique.mockResolvedValue({ password: ajeno });
+  it('reemplaza el hash si la credencial difiere', async () => {
+    process.env.SEED_ADMIN_PASSWORD = 'new-password';
+    const oldHash = await bcrypt.hash('old-password', 4);
+    findUnique.mockResolvedValue({ password: oldHash, is_active: true });
 
     await service.onModuleInit();
 
-    // Todos los existentes difieren, así que los tres se reescriben.
-    expect(upsert).toHaveBeenCalledTimes(3);
-    const calls = upsert.mock.calls as Array<
-      Array<{
-        where: { email: string };
-        update: { password: string };
-      }>
-    >;
-    const adminCall = calls.find(
-      ([args]) => args.where.email === 'ocri@uncp.edu.pe',
-    );
-    expect(adminCall).toBeDefined();
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const call = (
+      upsert.mock.calls[0] as [{ update: { password: string } }]
+    )[0];
     await expect(
-      bcrypt.compare('admin-pass', adminCall![0].update.password),
+      bcrypt.compare('new-password', call.update.password),
     ).resolves.toBe(true);
+  });
+
+  it('habilita la cuenta única SSO sin contraseña cuando AUTH_MODE=microsoft', async () => {
+    process.env.AUTH_MODE = 'microsoft';
+
+    await service.onModuleInit();
+
+    expect(upsert).toHaveBeenCalledTimes(1);
+    const call = (
+      upsert.mock.calls[0] as [
+        {
+          where: { email: string };
+          create: {
+            email: string;
+            password: string | null;
+            role: string;
+            is_active: boolean;
+          };
+        },
+      ]
+    )[0];
+    expect(call.where.email).toBe(
+      'cooperacionyrelacionesinternacionales@uncp.edu.pe',
+    );
+    expect(call.create).toMatchObject({
+      email: 'cooperacionyrelacionesinternacionales@uncp.edu.pe',
+      password: null,
+      role: 'admin',
+      is_active: true,
+    });
   });
 });

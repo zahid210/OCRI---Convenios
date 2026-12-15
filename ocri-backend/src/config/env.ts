@@ -12,6 +12,7 @@
 // auth) y evita que el proceso arranque a medias.
 // -----------------------------------------------------------------------------
 import 'dotenv/config';
+import { assertAuthConfig } from '../auth/auth-config';
 
 /** Variables sin las cuales el proceso no puede operar. */
 const REQUIRED_ENV = [
@@ -56,4 +57,7 @@ export function assertRequiredEnv(): void {
 
   // Valida también la longitud mínima del secreto con el mismo criterio.
   getJwtSecret();
+
+  // Inicio de sesión: AUTH_MODE=microsoft exige los datos de Entra ID.
+  assertAuthConfig();
 }

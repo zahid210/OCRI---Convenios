@@ -19,7 +19,6 @@ import { useUser } from '@/components/user-provider';
 import { HeaderSearch } from '@/components/layout/header-search';
 import { HeaderNotifications } from '@/components/layout/header-notifications';
 import { NavTree } from '@/components/layout/nav-tree';
-import { ROLE_LABELS } from '@/lib/auth';
 
 export function Header() {
     const router = useRouter();
@@ -66,22 +65,16 @@ export function Header() {
             </Sheet>
 
             {/* Buscador Estilo Escritorio */}
-            {currentUser?.role !== 'asistente' && (
-                <div className="w-full hidden sm:flex items-center relative">
-                    <HeaderSearch />
-                </div>
-            )}
+            <div className="w-full hidden sm:flex items-center relative">
+                <HeaderSearch />
+            </div>
 
             <div className="w-full flex-1" />
 
             <div className="flex items-center gap-3">
                 {/* Notificaciones */}
-                {currentUser?.role !== 'asistente' && (
-                    <>
-                        <HeaderNotifications />
-                        <div className="h-6 w-[1px] bg-gray-200 mx-1" />
-                    </>
-                )}
+                <HeaderNotifications />
+                <div className="h-6 w-[1px] bg-gray-200 mx-1" />
 
                 {/* Menú de Usuario */}
                 <DropdownMenu>
@@ -94,20 +87,20 @@ export function Header() {
                         </Avatar>
                         <div className="hidden lg:flex flex-col text-left pr-3">
                             <span className="text-xs font-bold text-gray-800 group-hover:text-primary-hover transition-colors">
-                                {currentUser?.name || 'OCRI'}
+                                {currentUser?.name || 'OCRI - UNCP'}
                             </span>
                             <span className="text-[10px] text-gray-500 font-medium">
-                                {ROLE_LABELS[currentUser?.role || ''] || 'Usuario'}
+                                Oficina OCRI
                             </span>
                         </div>
                     </DropdownMenuTrigger>
 
-                    <DropdownMenuContent align="end" className="w-64 p-0 bg-white border border-gray-200 shadow-sm rounded-none">
+                    <DropdownMenuContent align="end" className="w-72 p-0 bg-white border border-gray-200 shadow-sm rounded-none">
                         <DropdownMenuLabel className="font-normal px-4 py-3 bg-gray-50 border-b border-gray-200">
                             <div className="flex flex-col space-y-1">
-                                <p className="text-sm font-semibold text-gray-900">{currentUser?.name || 'Oficina OCRI'}</p>
+                                <p className="text-sm font-semibold text-gray-900">{currentUser?.name || 'OCRI - UNCP'}</p>
                                 <p className="text-xs text-gray-500 truncate" title={currentUser?.email}>
-                                    {currentUser?.email || 'usuario@uncp.edu.pe'}
+                                    {currentUser?.email || 'cooperacionyrelacionesinternacionales@uncp.edu.pe'}
                                 </p>
                             </div>
                         </DropdownMenuLabel>

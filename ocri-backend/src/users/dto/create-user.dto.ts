@@ -2,6 +2,7 @@ import {
   IsEmail,
   IsIn,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
@@ -29,6 +30,10 @@ export class CreateUserDto {
   @IsEmail({}, { message: 'El correo no es válido' })
   email!: string;
 
+  // Opcional cuando el ingreso es con Microsoft (AUTH_MODE microsoft/hybrid):
+  // la cuenta queda sin contraseña local y solo entra con su correo UNCP. En
+  // AUTH_MODE=local el servicio la exige.
+  @IsOptional()
   @IsString()
   @MinLength(PASSWORD_MIN_LENGTH, {
     message: `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres`,
@@ -39,7 +44,7 @@ export class CreateUserDto {
   @Matches(/\S/, {
     message: 'La contraseña no puede contener solo espacios en blanco',
   })
-  password!: string;
+  password?: string;
 
   @IsIn(USER_ROLES, { message: 'Rol inválido' })
   role!: string;

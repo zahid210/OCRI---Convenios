@@ -220,4 +220,68 @@ describe('UsersService', () => {
       expect(res.message).toContain('Admin 2');
     });
   });
+
+  describe('SSO Microsoft (cuentas sin contraseña y desactivación)', () => {
+    const savedMode = process.env.AUTH_MODE;
+    afterEach(() => {
+      if (savedMode === undefined) delete process.env.AUTH_MODE;
+      else process.env.AUTH_MODE = savedMode;
+    });
+
+    it('permite crear usuario SSO sin contraseña en AUTH_MODE=microsoft y rechaza dominio externo', async () => {
+      process.env.AUTH_MODE = 'microsoft';
+      prisma.users.findUnique.mockResolvedValue(null);
+      prisma.users.create.mockResolvedValue({
+        id: 5n,
+        name: 'Personal OCRI',
+        email: 'personal@uncp.edu.pe',
+        role: 'procesador',
+        is_active: true,
+        microsoft_oid: null,
+        last_login_at: null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      });
+
+      const created = await service.create({
+        name: 'Personal OCRI',
+        email: 'personal@uncp.edu.pe',
+        role: 'procesador',
+      });
+      expect(created.microsoft_linked).toBe(false);
+      const createArg = (
+        prisma.users.create.mock.calls[0] as [
+          { data: { password: string | null } },
+        ]
+      )[0];
+      expect(createArg.data.password).toBeNull();
+
+      await expect(
+        service.create({
+          name: 'Externo',
+          email: 'externo@gmail.com',
+          role: 'viewer',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('impide auto-desactivación y desactivar al último admin activo', async () => {
+      await expect(
+        service.update(1, { is_active: false }, undefined, 1),
+      ).rejects.toThrow(BadRequestException);
+
+      prisma.users.findUnique.mockResolvedValue({
+        id: 1n,
+        name: 'Root',
+        email: 'root@uncp.edu.pe',
+        role: 'admin',
+        is_active: true,
+      });
+      prisma.$queryRaw.mockResolvedValue([{ id: 1n }]);
+
+      await expect(
+        service.update(1, { is_active: false }, undefined, 99),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });

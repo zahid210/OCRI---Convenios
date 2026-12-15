@@ -253,8 +253,16 @@ export interface UserItem {
     name: string;
     email: string;
     role: string;
+    is_active?: boolean;
+    microsoft_linked?: boolean;
+    last_login_at?: string | null;
     created_at?: string | null;
     updated_at?: string | null;
+}
+
+export interface AuthProviders {
+    local: boolean;
+    microsoft: boolean;
 }
 
 // ─── Catálogos y proceso (E1) ────────────────────────────────────────────────

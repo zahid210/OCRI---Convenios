@@ -6,6 +6,8 @@ import { AuthController } from './auth.controller';
 import { UsersModule } from '../users/users.module';
 import { AuditModule } from '../audit/audit.module';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { MicrosoftOidcService } from './microsoft-oidc.service';
+import { TokenRevocationService } from './token-revocation.service';
 import {
   JWT_AUDIENCE,
   JWT_EXPIRES_IN,
@@ -27,7 +29,12 @@ import {
       },
     }),
   ],
-  providers: [AuthService, JwtStrategy],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    MicrosoftOidcService,
+    TokenRevocationService,
+  ],
   controllers: [AuthController],
   exports: [AuthService],
 })

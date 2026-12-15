@@ -3,16 +3,17 @@ import * as bcrypt from 'bcrypt';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { BCRYPT_ROUNDS } from '../auth/auth.constants';
+import { DEFAULT_OCRI_EMAIL, getAuthMode } from '../auth/auth-config';
 
-// En cada arranque re-escribe las contraseñas de los usuarios por defecto desde
-// el entorno de despliegue. Cada cuenta tiene su propia variable, de modo que
-// nunca se comparte credencial entre usuarios:
-//   SEED_ADMIN_PASSWORD     → cuenta admin
-//   SEED_DEMO_PASSWORD_1    → asistente (demo)
-//   SEED_DEMO_PASSWORD_2    → procesador (demo)
-// El backend crea las cuentas por defecto y reescribe sus contraseñas desde el
-// entorno en cada arranque (SeedUsersService). Este reemplazo evita que una
-// instancia quede operativa con una credencial conocida.
+/**
+ * Sincroniza la cuenta única institucional de la oficina OCRI desde el entorno
+ * (`SEED_ADMIN_EMAIL`, por defecto `cooperacionyrelacionesinternacionales@uncp.edu.pe`).
+ *
+ * - En `AUTH_MODE=microsoft` basta definir el correo (o usar el valor por
+ *   defecto): no requiere contraseña local.
+ * - En `AUTH_MODE=local` o `hybrid`, si `SEED_ADMIN_PASSWORD` está definida,
+ *   sincroniza la contraseña de la cuenta (solo la reescribe si difiere).
+ */
 @Injectable()
 export class SeedUsersService implements OnModuleInit {
   private readonly logger = new Logger(SeedUsersService.name);
@@ -20,79 +21,102 @@ export class SeedUsersService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
-    await this.upsertFromEnv(
-      process.env.SEED_ADMIN_PASSWORD,
-      process.env.SEED_ADMIN_EMAIL || 'ocri@uncp.edu.pe',
-      'Administrador OCRI',
-      'admin',
-    );
-    await this.upsertFromEnv(
-      process.env.SEED_DEMO_PASSWORD_1,
-      process.env.SEED_DEMO_EMAIL_1 || 'jesus@uncp.edu.pe',
-      process.env.SEED_DEMO_NAME_1 || 'Jesus',
-      'asistente',
-    );
-    await this.upsertFromEnv(
-      process.env.SEED_DEMO_PASSWORD_2,
-      process.env.SEED_DEMO_EMAIL_2 || 'berna@uncp.edu.pe',
-      process.env.SEED_DEMO_NAME_2 || 'Berna',
-      'procesador',
-    );
+    const officeEmail = (process.env.SEED_ADMIN_EMAIL || DEFAULT_OCRI_EMAIL)
+      .trim()
+      .toLowerCase();
+    const officeName = (process.env.SEED_ADMIN_NAME || 'OCRI - UNCP').trim();
+
+    if (process.env.SEED_ADMIN_PASSWORD) {
+      await this.upsertWithPassword(
+        process.env.SEED_ADMIN_PASSWORD,
+        officeEmail,
+        officeName,
+      );
+      return;
+    }
+
+    if (getAuthMode() === 'microsoft') {
+      await this.ensureSsoOfficeAccount(officeEmail, officeName);
+    }
   }
 
-  private async upsertFromEnv(
-    rawPassword: string | undefined,
+  private async ensureSsoOfficeAccount(
     email: string,
     name: string,
-    // Solo los tres roles de operación se siembran desde el entorno (B8-6). El
-    // rol `viewer` (solo lectura) se crea y administra desde `/users`; no tiene
-    // credencial por defecto para no dejar una cuenta de acceso abierta.
-    role: 'admin' | 'asistente' | 'procesador',
   ): Promise<void> {
-    const raw = rawPassword;
-    if (!raw) {
-      return;
-    }
-
-    // Solo se escribe si la credencial realmente difiere. Reescribir en cada
-    // arranque provocaba dos problemas: una carrera entre dos arranques
-    // simultáneos (MariaDB "Record has changed since last read in table
-    // 'users'", error 1020, que hacía fallar el login concurrente) y un
-    // hasheo bcrypt inútil. La comparación mantiene la garantía de seguridad
-    // (una credencial previa distinta NO coincide con `raw`, así que sigue
-    // siendo reemplazada).
     const existing = await this.prisma.users.findUnique({
       where: { email },
-      select: { password: true },
+      select: { id: true, role: true, is_active: true },
     });
-
-    if (existing && (await bcrypt.compare(raw, existing.password))) {
-      this.logger.log(`Usuario "${role}" (${email}) ya sincronizado`);
+    if (existing && existing.role === 'admin' && existing.is_active) {
+      this.logger.log(`Cuenta institucional SSO (${email}) ya configurada`);
       return;
     }
-
-    const password = await bcrypt.hash(raw, BCRYPT_ROUNDS);
     await this.prisma.users.upsert({
       where: { email },
-      // Al cambiar la contraseña se revocan las sesiones activas (token_version)
-      // y se registra cuándo se actualizó la credencial (caducidad 90 días).
       update: {
-        password,
-        token_version: { increment: 1 },
-        password_changed_at: new Date(),
+        name,
+        role: 'admin',
+        is_active: true,
+        updated_at: new Date(),
       },
       create: {
         name,
         email,
-        password,
-        role,
-        password_changed_at: new Date(),
+        password: null,
+        role: 'admin',
+        is_active: true,
         created_at: new Date(),
         updated_at: new Date(),
       },
     });
     this.logger.log(
-      `Usuario "${role}" (${email}) sincronizado desde el entorno`,
+      `Cuenta institucional SSO (${email}) habilitada desde el entorno`,
     );
+  }
+
+  private async upsertWithPassword(
+    rawPassword: string,
+    email: string,
+    name: string,
+  ): Promise<void> {
+    const existing = await this.prisma.users.findUnique({
+      where: { email },
+      select: { password: true, is_active: true },
+    });
+
+    if (
+      existing?.password &&
+      existing.is_active !== false &&
+      (await bcrypt.compare(rawPassword, existing.password))
+    ) {
+      this.logger.log(`Cuenta institucional (${email}) ya sincronizada`);
+      return;
+    }
+
+    const password = await bcrypt.hash(rawPassword, BCRYPT_ROUNDS);
+    await this.prisma.users.upsert({
+      where: { email },
+      update: {
+        name,
+        role: 'admin',
+        is_active: true,
+        password,
+        token_version: { increment: 1 },
+        password_changed_at: new Date(),
+        updated_at: new Date(),
+      },
+      create: {
+        name,
+        email,
+        password,
+        role: 'admin',
+        is_active: true,
+        password_changed_at: new Date(),
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
+    });
+    this.logger.log(`Cuenta institucional (${email}) sincronizada desde .env`);
   }
 }

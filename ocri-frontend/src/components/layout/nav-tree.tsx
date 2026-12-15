@@ -14,20 +14,16 @@ import {
     Shield,
     Building2,
     Network,
-    Users,
     BarChart3,
     ChevronDown,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useUser } from '@/components/user-provider';
-import { isAdmin, canCreate, canManage, CurrentUser } from '@/lib/auth';
 
 type NavItem = {
     kind: 'item';
     title: string;
     href: string;
     icon: LucideIcon;
-    show?: (user: CurrentUser | null | undefined) => boolean;
 };
 
 type NavBranch =
@@ -55,7 +51,6 @@ const NAV_GROUPS: NavGroup[] = [
                 title: 'Dashboard',
                 href: '/dashboard',
                 icon: Home,
-                show: (user) => user?.role === 'admin' || user?.role === 'viewer',
             },
         ],
     },
@@ -68,14 +63,12 @@ const NAV_GROUPS: NavGroup[] = [
                 title: 'Bandeja de Propuestas',
                 href: '/propuestas',
                 icon: FileText,
-                show: (user) => user?.role === 'admin' || user?.role === 'procesador',
             },
             {
                 kind: 'item',
                 title: 'Nueva Propuesta',
                 href: '/propuestas/create',
                 icon: FilePlus,
-                show: canCreate,
             },
         ],
     },
@@ -88,7 +81,6 @@ const NAV_GROUPS: NavGroup[] = [
                 title: 'Directorio de Convenios',
                 href: '/convenios',
                 icon: Shield,
-                show: (user) => user?.role !== 'asistente',
             },
             { kind: 'divider' },
             {
@@ -96,14 +88,12 @@ const NAV_GROUPS: NavGroup[] = [
                 title: 'Registro y Publicación',
                 href: '/registro',
                 icon: FileCheck,
-                show: (user) => user?.role !== 'asistente',
             },
             {
                 kind: 'item',
                 title: 'Seguimiento',
                 href: '/seguimiento',
                 icon: ClipboardCheck,
-                show: (user) => user?.role !== 'asistente',
             },
         ],
     },
@@ -116,34 +106,24 @@ const NAV_GROUPS: NavGroup[] = [
                 title: 'Instituciones Aliadas',
                 href: '/institutions',
                 icon: Building2,
-                show: (user) => user?.role !== 'asistente',
             },
             {
                 kind: 'item',
                 title: 'Dependencias UNCP',
                 href: '/dependencias',
                 icon: Network,
-                show: canManage,
             },
         ],
     },
     {
-        title: 'Administración',
-        icon: Users,
+        title: 'Reportes',
+        icon: BarChart3,
         branches: [
-            {
-                kind: 'item',
-                title: 'Usuarios del Sistema',
-                href: '/users',
-                icon: Users,
-                show: isAdmin,
-            },
             {
                 kind: 'item',
                 title: 'Reportes y Estadísticas',
                 href: '/reports',
                 icon: BarChart3,
-                show: (user) => user?.role === 'admin' || user?.role === 'viewer',
             },
         ],
     },
@@ -169,14 +149,10 @@ function useActiveHref() {
 
 export function NavTree({ onNavigate }: { onNavigate?: () => void } = {}) {
     const { activeHref } = useActiveHref();
-    const user = useUser();
 
     const visibleGroups = NAV_GROUPS.map((group) => ({
         ...group,
-        branches: group.branches.filter((b) => {
-            if (b.kind === 'item') return !b.show || b.show(user);
-            return b.kind !== 'divider';
-        }),
+        branches: group.branches.filter((b) => b.kind !== 'divider'),
     })).filter((g) => g.branches.some((b) => b.kind === 'item'));
 
     const groupHasActive = (group: NavGroup) =>
@@ -232,15 +208,7 @@ export function NavTree({ onNavigate }: { onNavigate?: () => void } = {}) {
                         </button>
                         {open && (
                             <div className="mt-0.5 pb-1">
-                                {group.branches.map((branch, idx) => {
-                                    if (branch.kind === 'divider') {
-                                        return (
-                                            <div
-                                                key={`div-${idx}`}
-                                                className="mx-6 my-1.5 h-px bg-primary"
-                                            />
-                                        );
-                                    }
+                                {group.branches.map((branch) => {
                                     if (branch.kind === 'header') {
                                         return (
                                             <div
