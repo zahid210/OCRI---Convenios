@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 
 interface ErrorBody {
@@ -42,8 +43,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
-    const { status, body } = this.toErrorBody(exception);
     const method = request?.method ?? '-';
+    const { status, body } = this.toErrorBody(exception, method);
     const url = request?.originalUrl ?? request?.url ?? '-';
     const requestId = this.requestId(request);
     const context = `${method} ${url} -> ${status}${requestId ? ` [${requestId}]` : ''}`;
@@ -60,7 +61,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
   }
 
-  private toErrorBody(exception: unknown): { status: number; body: ErrorBody } {
+  private toErrorBody(
+    exception: unknown,
+    method?: string,
+  ): { status: number; body: ErrorBody } {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const res = exception.getResponse();
@@ -79,6 +83,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       };
     }
 
+    if (exception instanceof Prisma.PrismaClientKnownRequestError) {
+      const mapped = this.mapPrismaError(exception.code, method);
+      if (mapped) {
+        return mapped;
+      }
+    }
+
     // Error no controlado: no se filtra al cliente el mensaje interno.
     return {
       status: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -87,6 +98,64 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message: 'Error interno del servidor',
       },
     };
+  }
+
+  private mapPrismaError(
+    code: string,
+    method?: string,
+  ): { status: number; body: ErrorBody } | null {
+    switch (code) {
+      case 'P2002':
+        return {
+          status: HttpStatus.CONFLICT,
+          body: {
+            statusCode: HttpStatus.CONFLICT,
+            error: 'Conflict',
+            message: 'Ya existe un registro con el mismo valor único.',
+          },
+        };
+      case 'P2003':
+        if (method?.toUpperCase() === 'DELETE') {
+          return {
+            status: HttpStatus.CONFLICT,
+            body: {
+              statusCode: HttpStatus.CONFLICT,
+              error: 'Conflict',
+              message:
+                'No se puede eliminar el registro porque tiene otros registros asociados.',
+            },
+          };
+        }
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          body: {
+            statusCode: HttpStatus.BAD_REQUEST,
+            error: 'Bad Request',
+            message: 'La referencia indicada no existe o no es válida.',
+          },
+        };
+      case 'P2025':
+        return {
+          status: HttpStatus.NOT_FOUND,
+          body: {
+            statusCode: HttpStatus.NOT_FOUND,
+            error: 'Not Found',
+            message: 'El registro solicitado no existe.',
+          },
+        };
+      case 'P2028':
+        return {
+          status: HttpStatus.SERVICE_UNAVAILABLE,
+          body: {
+            statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+            error: 'Service Unavailable',
+            message:
+              'La operación en la base de datos excedió el tiempo de espera. Intente nuevamente.',
+          },
+        };
+      default:
+        return null;
+    }
   }
 
   private describe(exception: unknown): string {
