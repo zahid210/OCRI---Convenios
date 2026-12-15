@@ -2,6 +2,8 @@ import {
   EXPIRATION_WARNING_DAYS,
   deriveTemporalStatus,
   serializeBigInt,
+  toUtcCalendarNoon,
+  toUtcDateOnly,
   utcToday,
   validateTransition,
 } from './process.constants';
@@ -96,6 +98,58 @@ describe('process.constants', () => {
         deriveTemporalStatus(relative(EXPIRATION_WARNING_DAYS + 1))
           .temporal_status,
       ).toBe('VIGENTE');
+    });
+
+    it('no cambia de día ni vence antes de tiempo entre 19:00 y 23:59 hora Lima (00:00–04:59 UTC del día siguiente)', () => {
+      const endDec15 = toUtcDateOnly('2026-12-15');
+      // 19:00:00 America/Lima = 00:00:00 UTC del 16 de diciembre
+      const lima1900 = new Date('2026-12-16T00:00:00.000Z');
+      // 23:59:59 America/Lima = 04:59:59 UTC del 16 de diciembre
+      const lima2359 = new Date('2026-12-16T04:59:59.000Z');
+      // 00:00:00 America/Lima del 16 = 05:00:00 UTC del 16 de diciembre
+      const limaNextDay0000 = new Date('2026-12-16T05:00:00.000Z');
+
+      expect(utcToday(lima1900).toISOString()).toBe('2026-12-15T00:00:00.000Z');
+      expect(utcToday(lima2359).toISOString()).toBe('2026-12-15T00:00:00.000Z');
+      expect(utcToday(limaNextDay0000).toISOString()).toBe(
+        '2026-12-16T00:00:00.000Z',
+      );
+
+      expect(deriveTemporalStatus(endDec15, lima1900)).toEqual({
+        temporal_status: 'POR_VENCER',
+        days_remaining: 0,
+      });
+      expect(deriveTemporalStatus(endDec15, lima2359)).toEqual({
+        temporal_status: 'POR_VENCER',
+        days_remaining: 0,
+      });
+      expect(deriveTemporalStatus(endDec15, limaNextDay0000)).toEqual({
+        temporal_status: 'VENCIDO',
+        days_remaining: -1,
+      });
+    });
+  });
+
+  describe('toUtcDateOnly y toUtcCalendarNoon', () => {
+    it('normaliza cadenas YYYY-MM-DD y Date a medianoche UTC exacta', () => {
+      expect(toUtcDateOnly('2026-12-15').toISOString()).toBe(
+        '2026-12-15T00:00:00.000Z',
+      );
+      expect(
+        toUtcDateOnly(new Date('2026-12-15T23:59:59.000Z')).toISOString(),
+      ).toBe('2026-12-15T00:00:00.000Z');
+    });
+
+    it('ancla fechas calendario al mediodía UTC para evitar corrimientos en UTC-5', () => {
+      const noon = toUtcCalendarNoon('2026-12-15');
+      expect(noon.toISOString()).toBe('2026-12-15T12:00:00.000Z');
+      const formattedInLima = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Lima',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(noon);
+      expect(formattedInLima).toBe('2026-12-15');
     });
   });
 });

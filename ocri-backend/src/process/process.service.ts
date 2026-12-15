@@ -13,6 +13,7 @@ import {
   REQUIRED_DOCS_TO_SEND_TO_RECTORADO,
   serializeBigInt,
   STATUS_STAGE,
+  toUtcCalendarNoon,
   toUtcDateOnly,
   utcToday,
   validateTransition,
@@ -77,18 +78,6 @@ const GENERATED_DOC_TYPES = new Set([
   'OFICIO_SOLICITUD_OPINION',
   'OFICIO_RESPUESTA_OPINION',
 ]);
-
-/**
- * Convierte una fecha de calendario `YYYY-MM-DD` elegida por el usuario en un
- * instante real. `new Date('2026-10-15')` se parsea a medianoche UTC, que en
- * husos negativos (Perú es UTC-5) se mostraría como 14/10. Anclar al mediodía
- * local deja el día calendario intacto al formatearlo en cualquier huso.
- */
-function parseLocalCalendarDate(value: string): Date {
-  const m = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return new Date(value);
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
-}
 
 @Injectable()
 export class ProcessService {
@@ -999,7 +988,7 @@ export class ProcessService {
           data: {
             status: 'VALIDADA',
             response_date: dto.response_date
-              ? new Date(dto.response_date)
+              ? toUtcDateOnly(dto.response_date)
               : isCorrection
                 ? (request.response_date ?? utcToday())
                 : utcToday(),
@@ -1943,9 +1932,7 @@ export class ProcessService {
       },
     );
 
-    const sentAt = dto.sent_at
-      ? parseLocalCalendarDate(dto.sent_at)
-      : new Date();
+    const sentAt = dto.sent_at ? toUtcCalendarNoon(dto.sent_at) : new Date();
     let replacedUploadDocs: Array<{ id: bigint; file_path: string }> = [];
 
     try {
@@ -3151,8 +3138,8 @@ export class ProcessService {
       );
     }
 
-    const startDate = new Date(data.start_date);
-    const endDate = new Date(data.end_date);
+    const startDate = toUtcDateOnly(data.start_date);
+    const endDate = toUtcDateOnly(data.end_date);
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
       throw new BadRequestException(
         'La vigencia debe contener fechas válidas.',
@@ -3313,8 +3300,8 @@ export class ProcessService {
             extraData: {
               tramite_code: effectiveResolution,
               resolution_number: effectiveResolution,
-              start_date: new Date(data.start_date),
-              end_date: new Date(data.end_date),
+              start_date: startDate,
+              end_date: endDate,
               validity_status: initialValidity,
               registered_at: now,
               ...(data.observations?.trim()
@@ -3415,10 +3402,9 @@ export class ProcessService {
 
         // ─── E3 Auto-generación de Entregables según fórmula ───
         // Fórmula: Informes Semestrales = Duración en Años * 2 + 1 Informe Final obligatorio al cierre.
-        const start = new Date(data.start_date);
-        const end = new Date(data.end_date);
         const durationYears =
-          (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+          (endDate.getTime() - startDate.getTime()) /
+          (1000 * 60 * 60 * 24 * 365.25);
         const numSemestrales = Math.min(
           Math.max(0, Math.round(durationYears * 2)),
           40,

@@ -141,37 +141,64 @@ export function serializeBigInt<T>(obj: T): T {
 // Semáforo de convenios: estado temporal derivado de fechas de vigencia
 // ═══════════════════════════════════════════════════════════════════════════
 
+const LIMA_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Lima',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
 /**
  * Medianoche UTC correspondiente al día calendario actual en Perú
  * (`America/Lima`, UTC-5). Evita vencer convenios 5 horas antes y compara 1:1
  * contra columnas `@db.Date`.
  */
-export function utcToday(): Date {
-  const limaDate = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Lima',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
+export function utcToday(now: Date = new Date()): Date {
+  const limaDate = LIMA_DATE_FORMATTER.format(now);
   const [y, m, d] = limaDate.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d));
 }
 
-/** Normaliza una fecha (@db.Date o ISO) a medianoche UTC. */
+/** Normaliza una fecha (@db.Date, cadena YYYY-MM-DD o ISO) a medianoche UTC. */
 export function toUtcDateOnly(date: Date | string): Date {
+  if (typeof date === 'string') {
+    const m = date.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) {
+      return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    }
+  }
   const d = new Date(date);
   return new Date(
     Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
   );
 }
 
-export function deriveTemporalStatus(endDate?: Date | null): {
+/**
+ * Ancla una fecha de calendario `YYYY-MM-DD` al mediodía UTC (12:00:00Z) para
+ * columnas `@db.Timestamp(0)` (`sent_at`, `submitted_at`), evitando que cambie
+ * de día calendario en `America/Lima` (UTC-5) o en UTC.
+ */
+export function toUtcCalendarNoon(value: string): Date {
+  const trimmed = value.trim();
+  const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    return new Date(
+      Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0),
+    );
+  }
+  return new Date(trimmed);
+}
+
+export function deriveTemporalStatus(
+  endDate?: Date | null,
+  now: Date = new Date(),
+): {
   temporal_status: 'VIGENTE' | 'POR_VENCER' | 'VENCIDO' | 'SIN_FECHA';
   days_remaining: number | null;
 } {
   if (!endDate) return { temporal_status: 'SIN_FECHA', days_remaining: null };
 
-  const todayUtc = utcToday();
+  const todayUtc = utcToday(now);
   const endUtc = toUtcDateOnly(endDate);
 
   const daysRemaining = Math.round(

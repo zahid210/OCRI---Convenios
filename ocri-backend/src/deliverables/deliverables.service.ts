@@ -9,10 +9,12 @@ import { extname } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   serializeBigInt,
+  toUtcCalendarNoon,
   validateTransition,
   MAX_DELIVERABLE_OBSERVATIONS,
 } from '../common/process.constants';
 import {
+  currentLimaYear,
   UploadFile,
   storeUploadedDocument,
   normalizeUploadName,
@@ -251,9 +253,7 @@ export class DeliverablesService {
     const yearFromTramite = tramiteCode.match(/-(\d{4})$/)?.[1];
     const year =
       yearFromTramite ??
-      (agreement.created_at
-        ? String(agreement.created_at.getFullYear())
-        : String(new Date().getFullYear()));
+      String(currentLimaYear(agreement.created_at ?? new Date()));
     const prefix =
       type === 'PLAN_DE_TRABAJO'
         ? 'PLAN'
@@ -985,16 +985,9 @@ export class DeliverablesService {
         const now = new Date();
         let submittedAt = now;
         if (responseDate?.trim()) {
-          const m = responseDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-          if (m) {
-            submittedAt = new Date(
-              Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0),
-            );
-          } else {
-            const parsed = new Date(responseDate.trim());
-            if (!Number.isNaN(parsed.getTime())) {
-              submittedAt = parsed;
-            }
+          const parsed = toUtcCalendarNoon(responseDate);
+          if (!Number.isNaN(parsed.getTime())) {
+            submittedAt = parsed;
           }
         }
 
