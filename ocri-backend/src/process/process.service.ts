@@ -2764,6 +2764,7 @@ export class ProcessService {
           : {}),
       },
       orderBy: { occurred_at: 'asc' },
+      take: 200,
     });
 
     const safeEvents = restricted

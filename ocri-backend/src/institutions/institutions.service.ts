@@ -326,6 +326,8 @@ export class InstitutionsService {
                 },
               }
             : undefined,
+          orderBy: { id: 'desc' },
+          take: 200,
           include: {
             agreement_types: true,
           },
