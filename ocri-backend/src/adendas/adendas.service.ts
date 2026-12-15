@@ -204,20 +204,18 @@ export class AdendasService {
           },
         });
 
-        for (const depId of uniqueDepIds) {
-          await tx.opinion_requests.create({
-            data: {
-              agreement_id: BigInt(agreementId),
-              dependencia_id: BigInt(depId),
-              adenda_id: adenda.id,
-              stage: 'ETAPA_3_SEGUIMIENTO',
-              status: 'GENERADA',
-              due_at: dueDate,
-              created_at: now,
-              updated_at: now,
-            },
-          });
-        }
+        await tx.opinion_requests.createMany({
+          data: uniqueDepIds.map((depId) => ({
+            agreement_id: BigInt(agreementId),
+            dependencia_id: BigInt(depId),
+            adenda_id: adenda.id,
+            stage: 'ETAPA_3_SEGUIMIENTO' as const,
+            status: 'GENERADA' as const,
+            due_at: dueDate,
+            created_at: now,
+            updated_at: now,
+          })),
+        });
 
         const label = ADENDA_TYPE_LABELS[dto.type] ?? dto.type;
         await this.logEvent(
@@ -315,20 +313,18 @@ export class AdendasService {
         }
 
         const now = new Date();
-        for (const depId of toCreate) {
-          await tx.opinion_requests.create({
-            data: {
-              agreement_id: adenda.agreement_id,
-              dependencia_id: BigInt(depId),
-              adenda_id: adenda.id,
-              stage: 'ETAPA_3_SEGUIMIENTO',
-              status: 'GENERADA',
-              due_at: dueDate,
-              created_at: now,
-              updated_at: now,
-            },
-          });
-        }
+        await tx.opinion_requests.createMany({
+          data: toCreate.map((depId) => ({
+            agreement_id: adenda.agreement_id,
+            dependencia_id: BigInt(depId),
+            adenda_id: adenda.id,
+            stage: 'ETAPA_3_SEGUIMIENTO' as const,
+            status: 'GENERADA' as const,
+            due_at: dueDate,
+            created_at: now,
+            updated_at: now,
+          })),
+        });
 
         await this.logEvent(
           tx,

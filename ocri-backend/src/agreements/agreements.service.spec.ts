@@ -96,12 +96,19 @@ describe('AgreementsService · creación de propuesta sin código (Etapa 1 en pr
 
     const tx = {
       document_types: {
-        findUnique: jest.fn(() =>
-          Promise.resolve({ id: 1n, name: 'Dictamen' }),
+        findMany: jest.fn(() =>
+          Promise.resolve([
+            { id: 1n, code: 'DICTAMEN', name: 'Dictamen' },
+            {
+              id: 2n,
+              code: 'DOCUMENTO_DE_ORIGEN',
+              name: 'Documento de Origen',
+            },
+          ]),
         ),
       },
       documents: {
-        create: jest.fn(() => Promise.resolve({ id: 1n })),
+        createMany: jest.fn(() => Promise.resolve({ count: 1 })),
       },
       process_events: {
         create: jest.fn(() => Promise.resolve({ id: 1n })),

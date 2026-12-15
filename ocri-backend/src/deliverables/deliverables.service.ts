@@ -108,6 +108,56 @@ export class DeliverablesService {
     });
   }
 
+  private async evaluateMonitoringCompletion(
+    tx: Prisma.TransactionClient,
+    agreementId: bigint,
+  ): Promise<{
+    ready: boolean;
+    reason?: string;
+    totalDeliverables: number;
+  }> {
+    const deliverables = await tx.deliverables.findMany({
+      where: { agreement_id: agreementId },
+    });
+
+    const pending = deliverables.filter((d) => d.status !== 'REGISTRADO');
+    if (pending.length > 0) {
+      return {
+        ready: false,
+        reason: `No se puede concluir: hay ${pending.length} entregable(s) sin registrar (${pending.map((d) => `${d.title}: ${d.status}`).join(', ')}).`,
+        totalDeliverables: deliverables.length,
+      };
+    }
+
+    const hasFinalReport = deliverables.some(
+      (d) => d.type === 'INFORME_FINAL' && d.status === 'REGISTRADO',
+    );
+    if (!hasFinalReport) {
+      return {
+        ready: false,
+        reason:
+          'No se puede concluir el seguimiento sin haber solicitado y registrado el Informe Final.',
+        totalDeliverables: deliverables.length,
+      };
+    }
+
+    const openAdendasCount = tx.adendas
+      ? await tx.adendas.count({
+          where: { agreement_id: agreementId, status: 'EN_OPINIONES' },
+        })
+      : 0;
+    if (openAdendasCount > 0) {
+      return {
+        ready: false,
+        reason:
+          'No se puede concluir el seguimiento: existe una adenda en curso pendiente de registro o cancelación.',
+        totalDeliverables: deliverables.length,
+      };
+    }
+
+    return { ready: true, totalDeliverables: deliverables.length };
+  }
+
   /**
    * Si todos los entregables están REGISTRADOS y existe Informe Final
    * registrado, concluye automáticamente la etapa de seguimiento (E3).
@@ -116,6 +166,7 @@ export class DeliverablesService {
     tx: Prisma.TransactionClient,
     agreementId: bigint,
     userId?: number,
+    options?: { throwIfNotReady?: boolean },
   ): Promise<boolean> {
     const agreement = await tx.agreements.findUnique({
       where: { id: agreementId },
@@ -126,26 +177,13 @@ export class DeliverablesService {
       return false;
     }
 
-    const deliverables = await tx.deliverables.findMany({
-      where: { agreement_id: agreementId },
-    });
-
-    const allRegistered =
-      deliverables.length > 0 &&
-      deliverables.every((d) => d.status === 'REGISTRADO');
-
-    const hasFinalReport = deliverables.some(
-      (d) => d.type === 'INFORME_FINAL' && d.status === 'REGISTRADO',
-    );
-
-    if (!allRegistered || !hasFinalReport) return false;
-
-    const openAdendasCount = tx.adendas
-      ? await tx.adendas.count({
-          where: { agreement_id: agreementId, status: 'EN_OPINIONES' },
-        })
-      : 0;
-    if (openAdendasCount > 0) return false;
+    const check = await this.evaluateMonitoringCompletion(tx, agreementId);
+    if (!check.ready) {
+      if (options?.throwIfNotReady && check.reason) {
+        throw new BadRequestException(check.reason);
+      }
+      return false;
+    }
 
     validateTransition('EN_SEGUIMIENTO', 'SEGUIMIENTO_CONCLUIDO');
 
@@ -166,7 +204,7 @@ export class DeliverablesService {
       'SEGUIMIENTO_CONCLUIDO',
       'Seguimiento concluido: plan de trabajo e informes fueron recibidos, validados y registrados en su totalidad, incluido el informe final.',
       userId,
-      { total_deliverables: deliverables.length },
+      { total_deliverables: check.totalDeliverables },
     );
 
     return true;
@@ -325,7 +363,7 @@ export class DeliverablesService {
       throw new NotFoundException(`Entregable #${deliverableId} no encontrado`);
     }
 
-    await this.assertInMonitoringByDeliverable(deliverable.agreement_id);
+    this.assertInMonitoring(deliverable.agreements.process_status);
     await this.assertWorkPlanRegisteredIfReport(
       deliverable.agreement_id,
       deliverable.type,
@@ -487,7 +525,11 @@ export class DeliverablesService {
       where: { id: BigInt(deliverableId) },
       include: {
         agreements: {
-          select: { tramite_code: true, created_at: true },
+          select: {
+            tramite_code: true,
+            created_at: true,
+            process_status: true,
+          },
         },
       },
     });
@@ -496,7 +538,7 @@ export class DeliverablesService {
       throw new NotFoundException(`Entregable #${deliverableId} no encontrado`);
     }
 
-    await this.assertInMonitoringByDeliverable(deliverable.agreement_id);
+    this.assertInMonitoring(deliverable.agreements.process_status);
     await this.assertWorkPlanRegisteredIfReport(
       deliverable.agreement_id,
       deliverable.type,
@@ -916,29 +958,24 @@ export class DeliverablesService {
           }
         }
 
-        for (const item of uploadedEntries) {
-          await tx.documents.create({
-            data: {
-              agreements: { connect: { id: deliverable.agreement_id } },
-              deliverables: { connect: { id: deliverable.id } },
+        if (uploadedEntries.length > 0) {
+          await tx.documents.createMany({
+            data: uploadedEntries.map((item) => ({
+              agreement_id: deliverable.agreement_id,
+              deliverable_id: deliverable.id,
               name: deliverable.title,
               file_path: item.relPath,
               original_name: item.originalName,
               extension: extname(item.originalName)
                 .replace(/^\./, '')
                 .slice(0, 10),
-              document_types: docType
-                ? { connect: { id: docType.id } }
-                : undefined,
-              direction: 'ENTRADA',
-              stage: 'ETAPA_3_SEGUIMIENTO',
-              uploaded_by:
-                userId != null
-                  ? { connect: { id: BigInt(userId) } }
-                  : undefined,
+              document_type_id: docType ? docType.id : null,
+              direction: 'ENTRADA' as const,
+              stage: 'ETAPA_3_SEGUIMIENTO' as const,
+              uploaded_by_id: userId != null ? BigInt(userId) : null,
               created_at: now,
               updated_at: now,
-            },
+            })),
           });
         }
 
@@ -1401,49 +1438,9 @@ export class DeliverablesService {
     }
 
     const concluded = await this.prisma.$transaction(async (tx) => {
-      const done = await this.concludeIfComplete(
-        tx,
-        BigInt(agreementId),
-        userId,
-      );
-
-      if (!done) {
-        const deliverables = await tx.deliverables.findMany({
-          where: { agreement_id: BigInt(agreementId) },
-        });
-
-        const pending = deliverables.filter((d) => d.status !== 'REGISTRADO');
-        if (pending.length > 0) {
-          throw new BadRequestException(
-            `No se puede concluir: hay ${pending.length} entregable(s) sin registrar (${pending.map((d) => `${d.title}: ${d.status}`).join(', ')}).`,
-          );
-        }
-
-        const hasFinal = deliverables.some((d) => d.type === 'INFORME_FINAL');
-        if (!hasFinal) {
-          throw new BadRequestException(
-            'No se puede concluir el seguimiento sin haber solicitado y registrado el Informe Final.',
-          );
-        }
-
-        const openAdendas = tx.adendas
-          ? await tx.adendas.count({
-              where: {
-                agreement_id: BigInt(agreementId),
-                status: 'EN_OPINIONES',
-              },
-            })
-          : 0;
-        if (openAdendas > 0) {
-          throw new BadRequestException(
-            'No se puede concluir el seguimiento: existe una adenda en curso pendiente de registro o cancelación.',
-          );
-        }
-
-        return false;
-      }
-
-      return true;
+      return this.concludeIfComplete(tx, BigInt(agreementId), userId, {
+        throwIfNotReady: true,
+      });
     });
 
     return serializeBigInt({

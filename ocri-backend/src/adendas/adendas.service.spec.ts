@@ -29,6 +29,7 @@ describe('AdendasService', () => {
     },
     opinion_requests: {
       create: jest.fn(),
+      createMany: jest.fn(),
       findMany: jest.fn(),
       updateMany: jest.fn(),
     },
@@ -142,13 +143,14 @@ describe('AdendasService', () => {
     );
 
     expect(result.correlative).toBe(2);
-    expect(prisma.opinion_requests.create).toHaveBeenCalledTimes(2);
-    const firstCall = prisma.opinion_requests.create.mock.calls[0] as [
-      { data: { stage: string; adenda_id: bigint; status: string } },
+    expect(prisma.opinion_requests.createMany).toHaveBeenCalledTimes(1);
+    const bulkCall = prisma.opinion_requests.createMany.mock.calls[0] as [
+      { data: Array<{ stage: string; adenda_id: bigint; status: string }> },
     ];
-    expect(firstCall[0].data.stage).toBe('ETAPA_3_SEGUIMIENTO');
-    expect(firstCall[0].data.adenda_id).toBe(20n);
-    expect(firstCall[0].data.status).toBe('GENERADA');
+    expect(bulkCall[0].data).toHaveLength(2);
+    expect(bulkCall[0].data[0].stage).toBe('ETAPA_3_SEGUIMIENTO');
+    expect(bulkCall[0].data[0].adenda_id).toBe(20n);
+    expect(bulkCall[0].data[0].status).toBe('GENERADA');
   });
 
   it('al registrar ADENDA_PRORROGA exige nueva fecha de fin posterior y crea nuevo Plan de Trabajo', async () => {

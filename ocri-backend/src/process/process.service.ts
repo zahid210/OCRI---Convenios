@@ -168,14 +168,18 @@ export class ProcessService {
     opts: ActorEventOptions & {
       extraData?: Record<string, unknown>;
       strict?: boolean;
+      knownCurrentStatus?: string;
     } = {},
   ) {
-    const current = await tx.agreements.findUnique({
-      where: { id: agreementId },
-      select: { process_status: true },
-    });
-
-    const currentStatus = current?.process_status ?? 'DESCONOCIDO';
+    const currentStatus =
+      opts.knownCurrentStatus ??
+      (
+        await tx.agreements.findUnique({
+          where: { id: agreementId },
+          select: { process_status: true },
+        })
+      )?.process_status ??
+      'DESCONOCIDO';
 
     if (currentStatus === nextStatus) {
       if (opts.strict) {
@@ -218,7 +222,7 @@ export class ProcessService {
       description,
       {
         actorUserId: opts.actorUserId,
-        fromValue: current?.process_status,
+        fromValue: currentStatus === 'DESCONOCIDO' ? undefined : currentStatus,
         toValue: nextStatus,
         metadata: opts.metadata,
       },
@@ -268,7 +272,7 @@ export class ProcessService {
         'OPINIONES_COMPLETAS',
         'OPINIONES_COMPLETAS',
         description,
-        { actorUserId },
+        { actorUserId, knownCurrentStatus: currentStatus.process_status },
       );
     }
   }
@@ -619,6 +623,11 @@ export class ProcessService {
         }
       : agreement;
 
+    const [warningDays, defaultDays] = await Promise.all([
+      this.appConfig.getWarningDays(),
+      this.appConfig.getOpinionDefaultDays(),
+    ]);
+
     return serializeBigInt({
       agreement: safeAgreement,
       opinion_requests: opinionRequests,
@@ -632,8 +641,8 @@ export class ProcessService {
       documents: stripDocumentFilePaths(documents),
       events: safeEvents,
       config: {
-        warning_days: await this.appConfig.getWarningDays(),
-        default_days: await this.appConfig.getOpinionDefaultDays(),
+        warning_days: warningDays,
+        default_days: defaultDays,
       },
     });
   }
@@ -1432,13 +1441,15 @@ export class ProcessService {
    * destinatario, el asunto y el cuerpo.
    */
   async getOficioRectoradoTemplate(agreementId: number, role?: string) {
-    await this.assertReadableByRole(agreementId, role);
-
     const agreement = await this.prisma.agreements.findUnique({
       where: { id: BigInt(agreementId) },
     });
 
-    if (!agreement) {
+    if (
+      !agreement ||
+      (isRestrictedRole(role) &&
+        !isVisibleToRestricted(agreement.process_status))
+    ) {
       throw new NotFoundException('Convenio no encontrado');
     }
 
@@ -3244,11 +3255,16 @@ export class ProcessService {
           }
         }
 
-        for (const moved of movedDocs) {
-          await tx.documents.update({
-            where: { id: moved.id },
-            data: { file_path: moved.newPath, updated_at: now },
-          });
+        if (movedDocs.length > 0) {
+          const movedIds = movedDocs.map((d) => d.id);
+          const targetPrefixWithSlash = `${targetDir}/`;
+          await tx.$executeRaw`
+            UPDATE documents
+            SET file_path = CONCAT(${targetPrefixWithSlash}, SUBSTRING(file_path, ${prefixWithSlash.length + 1})),
+                updated_at = ${now}
+            WHERE agreement_id = ${BigInt(agreementId)}
+              AND id IN (${Prisma.join(movedIds)})
+          `;
         }
 
         priorSignedDocs = await tx.documents.findMany({
@@ -3268,9 +3284,9 @@ export class ProcessService {
           where: { agreement_id: BigInt(agreementId) },
         });
 
-        for (const r of data.responsables) {
-          await tx.agreement_responsables.create({
-            data: {
+        if (data.responsables.length > 0) {
+          await tx.agreement_responsables.createMany({
+            data: data.responsables.map((r) => ({
               agreement_id: BigInt(agreementId),
               name: r.name.trim(),
               role: r.role?.trim() || null,
@@ -3279,7 +3295,7 @@ export class ProcessService {
               phone: r.phone?.trim() || null,
               created_at: now,
               updated_at: now,
-            },
+            })),
           });
         }
 
@@ -3306,9 +3322,8 @@ export class ProcessService {
           40,
         );
 
-        // 1. Plan de Trabajo (obligatorio al inicio)
-        await tx.deliverables.create({
-          data: {
+        const deliverablesToCreate: Prisma.deliverablesCreateManyInput[] = [
+          {
             agreement_id: BigInt(agreementId),
             type: 'PLAN_DE_TRABAJO',
             title: 'Plan de Trabajo',
@@ -3316,25 +3331,15 @@ export class ProcessService {
             period: 'Inicial',
             requested_at: now,
           },
-        });
-
-        // 2. Informes Semestrales
-        for (let i = 1; i <= numSemestrales; i++) {
-          await tx.deliverables.create({
-            data: {
-              agreement_id: BigInt(agreementId),
-              type: 'INFORME_SEMESTRAL',
-              title: `Informe Semestral ${i}`,
-              status: 'SOLICITADO',
-              period: `Semestre ${i}`,
-              requested_at: now,
-            },
-          });
-        }
-
-        // 3. Informe Final (obligatorio al cierre)
-        await tx.deliverables.create({
-          data: {
+          ...Array.from({ length: numSemestrales }, (_, idx) => ({
+            agreement_id: BigInt(agreementId),
+            type: 'INFORME_SEMESTRAL' as const,
+            title: `Informe Semestral ${idx + 1}`,
+            status: 'SOLICITADO' as const,
+            period: `Semestre ${idx + 1}`,
+            requested_at: now,
+          })),
+          {
             agreement_id: BigInt(agreementId),
             type: 'INFORME_FINAL',
             title: 'Informe Final de Cierre',
@@ -3342,6 +3347,10 @@ export class ProcessService {
             period: 'Final',
             requested_at: now,
           },
+        ];
+
+        await tx.deliverables.createMany({
+          data: deliverablesToCreate,
         });
       },
       { maxWait: 10000, timeout: 30000 },

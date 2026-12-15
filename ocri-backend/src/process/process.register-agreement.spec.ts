@@ -13,7 +13,9 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
   let putUnique: jest.Mock;
   let removeRel: jest.Mock;
   let removePrefix: jest.Mock;
-  let docUpdate: jest.Mock;
+  let executeRaw: jest.Mock;
+  let responsablesCreateMany: jest.Mock;
+  let deliverablesCreateMany: jest.Mock;
   let docCount: jest.Mock;
   let agreementUpdate: jest.Mock;
   let txFindFirst: jest.Mock;
@@ -49,7 +51,9 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     );
     removeRel = jest.fn(() => Promise.resolve());
     removePrefix = jest.fn(() => Promise.resolve());
-    docUpdate = jest.fn(() => Promise.resolve({}));
+    executeRaw = jest.fn(() => Promise.resolve(2));
+    responsablesCreateMany = jest.fn(() => Promise.resolve({ count: 1 }));
+    deliverablesCreateMany = jest.fn(() => Promise.resolve({ count: 4 }));
     docCount = jest.fn(() => Promise.resolve(0));
     agreementUpdate = jest.fn(() => Promise.resolve(baseAgreement));
     txFindFirst = jest.fn(() => Promise.resolve(null));
@@ -60,8 +64,8 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
         findUnique: jest.fn(() => Promise.resolve(baseAgreement)),
         update: agreementUpdate,
       },
+      $executeRaw: executeRaw,
       documents: {
-        update: docUpdate,
         create: jest.fn(() => Promise.resolve({ id: 200n })),
         count: jest.fn(() => Promise.resolve(0)),
         findMany: jest.fn(() => Promise.resolve([])),
@@ -74,10 +78,10 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       },
       agreement_responsables: {
         deleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
-        create: jest.fn(() => Promise.resolve({ id: 1n })),
+        createMany: responsablesCreateMany,
       },
       deliverables: {
-        create: jest.fn(() => Promise.resolve({ id: 1n })),
+        createMany: deliverablesCreateMany,
       },
       process_events: {
         create: jest.fn(() => Promise.resolve({ id: 1n })),
@@ -152,18 +156,19 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       signedFile.buffer,
     );
 
-    // 3. Actualiza file_path en BD y asigna tramite_code + resolution_number
-    const docUpdateCalls = docUpdate.mock.calls as Array<
-      [{ where: { id: bigint }; data: { file_path: string } }]
+    // 3. Reescribe file_path con un único UPDATE parametrizado y crea responsables + entregables en lote
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    expect(responsablesCreateMany).toHaveBeenCalledTimes(1);
+    expect(deliverablesCreateMany).toHaveBeenCalledTimes(1);
+    const delCalls = deliverablesCreateMany.mock.calls as Array<
+      [{ data: Array<{ type: string }> }]
     >;
-    expect(docUpdateCalls[0][0].where.id).toBe(101n);
-    expect(docUpdateCalls[0][0].data.file_path).toBe(
-      '2026/007-2026/dictamen.pdf',
-    );
-    expect(docUpdateCalls[1][0].where.id).toBe(102n);
-    expect(docUpdateCalls[1][0].data.file_path).toBe(
-      '2026/007-2026/opiniones/OAJ/oficio.pdf',
-    );
+    expect(delCalls[0][0].data.map((d) => d.type)).toEqual([
+      'PLAN_DE_TRABAJO',
+      'INFORME_SEMESTRAL',
+      'INFORME_SEMESTRAL',
+      'INFORME_FINAL',
+    ]);
     const agreementUpdateCalls = agreementUpdate.mock.calls as Array<
       [{ data: { tramite_code?: string; resolution_number?: string } }]
     >;

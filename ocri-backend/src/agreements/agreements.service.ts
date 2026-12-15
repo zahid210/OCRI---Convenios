@@ -233,20 +233,31 @@ export class AgreementsService {
         uploadedPaths.push(spec.relPath);
       }
 
+      const readySpecs = docSpecs.filter(
+        (spec): spec is typeof spec & { file: UploadFile; relPath: string } =>
+          Boolean(spec.file && spec.relPath),
+      );
+
       await this.prisma.$transaction(async (tx) => {
-        for (const spec of docSpecs) {
-          if (!spec.file || !spec.relPath) continue;
-          const docType = await tx.document_types.findUnique({
-            where: { code: spec.code },
+        if (readySpecs.length > 0) {
+          const uniqueCodes = [...new Set(readySpecs.map((s) => s.code))];
+          const docTypes = await tx.document_types.findMany({
+            where: { code: { in: uniqueCodes } },
+            select: { id: true, code: true, name: true },
           });
-          await tx.documents.create({
-            data: this.buildDocumentData(agr.id, spec.file, {
-              name: docType?.name ?? spec.fallbackName,
-              filePath: spec.relPath,
-              documentTypeId: docType?.id ?? null,
-              direction: 'ENTRADA',
-              stage: 'ETAPA_1_PROPUESTA',
-              uploadedById: actor?.id ?? null,
+          const docTypeByCode = new Map(docTypes.map((dt) => [dt.code, dt]));
+
+          await tx.documents.createMany({
+            data: readySpecs.map((spec) => {
+              const docType = docTypeByCode.get(spec.code);
+              return this.buildDocumentData(agr.id, spec.file, {
+                name: docType?.name ?? spec.fallbackName,
+                filePath: spec.relPath,
+                documentTypeId: docType?.id ?? null,
+                direction: 'ENTRADA',
+                stage: 'ETAPA_1_PROPUESTA',
+                uploadedById: actor?.id ?? null,
+              });
             }),
           });
         }
@@ -304,34 +315,25 @@ export class AgreementsService {
       deliverableId?: bigint | null;
       uploadedById?: number | null;
     },
-  ): Prisma.documentsCreateInput {
+  ): Prisma.documentsCreateManyInput {
     const originalName = normalizeUploadName(file.originalname);
     const ext = path.extname(originalName).slice(0, 10) || undefined;
+    const now = new Date();
     return {
-      agreements: { connect: { id: agreementId } },
+      agreement_id: agreementId,
       name: opts.name,
       file_path: opts.filePath,
       original_name: originalName,
       extension: ext,
-      document_types: opts.documentTypeId
-        ? { connect: { id: opts.documentTypeId } }
-        : undefined,
+      document_type_id: opts.documentTypeId ?? null,
       direction: opts.direction,
       stage: (opts.stage ?? undefined) as never,
-      opinion_requests:
-        opts.opinionRequestId != null
-          ? { connect: { id: opts.opinionRequestId } }
-          : undefined,
-      deliverables:
-        opts.deliverableId != null
-          ? { connect: { id: opts.deliverableId } }
-          : undefined,
-      uploaded_by:
-        opts.uploadedById != null
-          ? { connect: { id: BigInt(opts.uploadedById) } }
-          : undefined,
-      created_at: new Date(),
-      updated_at: new Date(),
+      opinion_request_id: opts.opinionRequestId ?? null,
+      deliverable_id: opts.deliverableId ?? null,
+      uploaded_by_id:
+        opts.uploadedById != null ? BigInt(opts.uploadedById) : null,
+      created_at: now,
+      updated_at: now,
     };
   }
 
