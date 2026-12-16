@@ -83,6 +83,10 @@ describe('uploads.config', () => {
         BadRequestException,
       );
       expect(() => sanitizeUploadName('xss.svg')).toThrow(BadRequestException);
+      expect(sanitizeUploadName('..\\..\\carpeta\\doc..final.pdf')).toBe(
+        'doc_final.pdf',
+      );
+      expect(() => sanitizeUploadName('...pdf')).toThrow(BadRequestException);
     });
   });
 
@@ -136,6 +140,12 @@ describe('uploads.config', () => {
       ]);
       await expect(runUpload('fake.docx', plainZip)).rejects.toThrow(
         BadRequestException,
+      );
+    });
+
+    it('rechaza archivos vacíos (0 bytes) con mensaje claro', async () => {
+      await expect(runUpload('empty.pdf', Buffer.alloc(0))).rejects.toThrow(
+        'El archivo está vacío.',
       );
     });
   });

@@ -257,6 +257,9 @@ export const DOC_TYPE_EXTENSIONS: Record<string, Set<string>> = {
 /** Número de bytes mínimo a leer del stream para validar el magic byte. */
 const SNIFF_BYTES = 4096;
 
+/** Bytes suficientes para rechazar en el primer chunk archivos no OOXML inválidos. */
+const EARLY_SNIFF_BYTES = 8;
+
 const OLE2_HEADER = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const PNG_HEADER = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -348,26 +351,26 @@ export type UploadFile = { originalname: string; buffer: Buffer };
  */
 export function sanitizeUploadName(name: string): string {
   const original = normalizeUploadName(name);
-  const ext = extname(original).toLowerCase();
+  const leaf = basename(original.split(/[\\/]/).pop() ?? '');
+  const ext = extname(leaf).toLowerCase();
   if (!ALLOWED_EXTENSIONS.has(ext)) {
     throw new BadRequestException(
       `Tipo de archivo no permitido (${ext || 'sin extensión'}). Permitidos: ${[...ALLOWED_EXTENSIONS].join(', ')}`,
     );
   }
-  let base = basename(original).replace(/[^A-Za-z0-9._\-()°ºÀ-ſ ]/g, '_');
-  if (!base) {
+  const rawStem = leaf.slice(0, leaf.length - ext.length);
+  const MAX_UPLOAD_STEM_LEN = 120;
+  const stem = rawStem
+    .replace(/[^A-Za-z0-9._\-()°ºÀ-ſ ]/g, '_')
+    .replace(/\.{2,}/g, '_')
+    .replace(/^[.\s_]+/, '')
+    .trim()
+    .slice(0, MAX_UPLOAD_STEM_LEN)
+    .trimEnd();
+  if (!stem) {
     throw new BadRequestException('Nombre de archivo inválido');
   }
-  if (!extname(base)) {
-    base += ext;
-  }
-  const finalExt = extname(base);
-  const stem = base.slice(0, base.length - finalExt.length);
-  const MAX_UPLOAD_STEM_LEN = 120;
-  if (stem.length > MAX_UPLOAD_STEM_LEN) {
-    base = `${stem.slice(0, MAX_UPLOAD_STEM_LEN).trimEnd()}${finalExt}`;
-  }
-  return base;
+  return `${stem}${ext}`;
 }
 
 /** Subconjunto de StorageService que necesita `storeUploadedDocument`. */
@@ -436,9 +439,11 @@ function safeStorageEngine(): MulterStorageEngine {
       }
 
       const check = MAGIC_BY_EXT[ext];
+      const isOoxmlExt = ext === '.docx' || ext === '.xlsx';
       const original = file.stream;
 
       let headLen = 0;
+      let earlyChecked = false;
       const head: Buffer[] = [];
       const chunks: Buffer[] = [];
       let fileSize = 0;
@@ -446,18 +451,16 @@ function safeStorageEngine(): MulterStorageEngine {
       const reject = (err: Error) => {
         if (rejected) return;
         rejected = true;
+        chunks.length = 0;
         original.resume();
         cb(err);
       };
-
-      // Arranca con lo ya consumido por archivos previos de esta petición.
-      let totalBytes = uploadTotalByReq.get(req) ?? 0;
 
       original.on('data', (chunk: Buffer) => {
         if (rejected) return;
 
         fileSize += chunk.length;
-        totalBytes += chunk.length;
+        const totalBytes = (uploadTotalByReq.get(req) ?? 0) + chunk.length;
         uploadTotalByReq.set(req, totalBytes);
         if (totalBytes > MAX_TOTAL_UPLOAD_BYTES) {
           return reject(
@@ -472,14 +475,34 @@ function safeStorageEngine(): MulterStorageEngine {
           head.push(chunk.subarray(0, need));
           headLen += need;
         }
+
+        // Fail-fast: rechaza en el primer chunk archivos no OOXML con cabecera
+        // inválida, sin acumular hasta 15 MB de basura en memoria.
+        if (
+          !earlyChecked &&
+          !isOoxmlExt &&
+          check &&
+          headLen >= EARLY_SNIFF_BYTES
+        ) {
+          earlyChecked = true;
+          if (!check(Buffer.concat(head, headLen))) {
+            return reject(
+              new BadRequestException(
+                `El contenido del archivo no coincide con su extensión (${ext}).`,
+              ),
+            );
+          }
+        }
         chunks.push(chunk);
       });
 
       original.on('end', () => {
         if (rejected) return;
+        if (fileSize === 0) {
+          return reject(new BadRequestException('El archivo está vacío.'));
+        }
         const fullBuffer = Buffer.concat(chunks, fileSize);
-        const target =
-          ext === '.docx' || ext === '.xlsx' ? fullBuffer : Buffer.concat(head);
+        const target = isOoxmlExt ? fullBuffer : Buffer.concat(head, headLen);
         const ok = check ? check(target) : true;
         if (!ok) {
           return reject(

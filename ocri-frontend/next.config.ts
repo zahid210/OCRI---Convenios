@@ -20,6 +20,13 @@ const nextConfig: NextConfig = {
   // necesita node para servir toda la app (un solo puerto).
   output: "standalone",
 
+  // Alinea el límite de cuerpo del proxy Next.js 16 (default 10 MB) con
+  // MAX_TOTAL_UPLOAD_BYTES (100 MB) del backend para no truncar subidas >10 MB.
+  experimental: {
+    proxyClientMaxBodySize: "100mb",
+    proxyTimeout: 60_000,
+  },
+
   // Caché de 24h para imágenes optimizadas por Next Image (logo y fondo login).
   images: {
     minimumCacheTTL: 86400,
