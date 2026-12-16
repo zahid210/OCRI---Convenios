@@ -3,6 +3,8 @@ import type { Request } from 'express';
 import type { StorageEngine } from 'multer';
 import { Readable } from 'node:stream';
 import {
+  MAX_FILE_SIZE,
+  MAX_TOTAL_UPLOAD_BYTES,
   adendaDir,
   agreementDir,
   normalizeAgreementCode,
@@ -147,6 +149,16 @@ describe('uploads.config', () => {
       await expect(runUpload('empty.pdf', Buffer.alloc(0))).rejects.toThrow(
         'El archivo está vacío.',
       );
+    });
+
+    it('mantiene coherencia de límites 50 MB/archivo y 150 MB/petición, y falla rápido en .docx sin firma ZIP', async () => {
+      expect(MAX_FILE_SIZE).toBe(50 * 1024 * 1024);
+      expect(MAX_TOTAL_UPLOAD_BYTES).toBe(150 * 1024 * 1024);
+      expect(safeMulterOptions().limits?.fileSize).toBe(MAX_FILE_SIZE);
+
+      await expect(
+        runUpload('fake-big.docx', Buffer.from('<html>not a zip file</html>')),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

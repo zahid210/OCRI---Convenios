@@ -11,11 +11,11 @@ import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
  */
 type MulterCb = (error?: unknown, info?: Partial<Express.Multer.File>) => void;
 
-/** 15 MB por archivo */
-export const MAX_FILE_SIZE = 15 * 1024 * 1024;
+/** 50 MB por archivo */
+export const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
-/** 100 MB por request multipart (suma de archivos + campos). */
-export const MAX_TOTAL_UPLOAD_BYTES = 100 * 1024 * 1024;
+/** 150 MB por request multipart (suma de archivos + campos). */
+export const MAX_TOTAL_UPLOAD_BYTES = 150 * 1024 * 1024;
 
 /** Formato institucional del código de trámite NNN-YYYY (p. ej. 013-2021). */
 const TRAMITE_CODE_RE = /^\d+-\d{4}$/;
@@ -476,16 +476,13 @@ function safeStorageEngine(): MulterStorageEngine {
           headLen += need;
         }
 
-        // Fail-fast: rechaza en el primer chunk archivos no OOXML con cabecera
-        // inválida, sin acumular hasta 15 MB de basura en memoria.
-        if (
-          !earlyChecked &&
-          !isOoxmlExt &&
-          check &&
-          headLen >= EARLY_SNIFF_BYTES
-        ) {
+        // Fail-fast: rechaza en el primer chunk archivos con cabecera inválida
+        // (incluido ZIP ausente en .docx/.xlsx), sin acumular hasta 50 MB en RAM.
+        if (!earlyChecked && check && headLen >= EARLY_SNIFF_BYTES) {
           earlyChecked = true;
-          if (!check(Buffer.concat(head, headLen))) {
+          const headBuf = Buffer.concat(head, headLen);
+          const earlyOk = isOoxmlExt ? isZip(headBuf) : check(headBuf);
+          if (!earlyOk) {
             return reject(
               new BadRequestException(
                 `El contenido del archivo no coincide con su extensión (${ext}).`,
