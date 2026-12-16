@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ProcessService } from './process.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -358,5 +358,27 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     expect(rolledBack.length).toBeGreaterThan(0);
     expect(rolledBack).not.toContain('2026/007-2026/doc-3.pdf');
     expect(removePrefix).not.toHaveBeenCalled();
+  });
+
+  it('rechaza archivos no PDF al registrar CONVENIO_FIRMADO en registerAgreement', async () => {
+    await expect(
+      service.registerAgreement(
+        42,
+        {
+          resolution_number: '007-2026',
+          start_date: '2026-06-01',
+          end_date: '2027-06-01',
+          responsables: [{ name: 'Juan Pérez', side: 'UNCP' }],
+        },
+        {
+          originalname: 'convenio.docx',
+          buffer: Buffer.from('PK\x03\x04'),
+        },
+        1,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    expect(copyRel).not.toHaveBeenCalled();
+    expect(putUnique).not.toHaveBeenCalled();
   });
 });

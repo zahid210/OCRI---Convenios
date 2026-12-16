@@ -2954,6 +2954,15 @@ export class ProcessService {
       );
     }
 
+    if (decision === 'APPROVED' && file) {
+      const ext = extname(normalizeUploadName(file.originalname)).toLowerCase();
+      if (!DOC_TYPE_EXTENSIONS.CONVENIO_FIRMADO.has(ext)) {
+        throw new BadRequestException(
+          `El Convenio Firmado Escaneado solo admite archivos .pdf (recibido: ${ext || 'sin extensión'}).`,
+        );
+      }
+    }
+
     const now = new Date();
 
     await this.withStoredFile(
@@ -3175,6 +3184,15 @@ export class ProcessService {
     if (!file) {
       throw new BadRequestException(
         'Debe adjuntar el convenio firmado y escaneado para efectuar el registro.',
+      );
+    }
+
+    const signedExt = extname(
+      normalizeUploadName(file.originalname),
+    ).toLowerCase();
+    if (!DOC_TYPE_EXTENSIONS.CONVENIO_FIRMADO.has(signedExt)) {
+      throw new BadRequestException(
+        `El Convenio Firmado Escaneado solo admite archivos .pdf (recibido: ${signedExt || 'sin extensión'}).`,
       );
     }
 

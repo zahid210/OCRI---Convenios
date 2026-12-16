@@ -278,6 +278,7 @@ export const DOC_TYPE_EXTENSIONS: Record<string, Set<string>> = {
   OFICIO_RESPUESTA_OPINION: new Set(['.pdf']),
   PROPUESTA_CONVENIO: new Set(['.docx', '.pdf']),
   PROPUESTA_CONVENIO_FIRMA: new Set(['.docx']),
+  CONVENIO_FIRMADO: new Set(['.pdf']),
 };
 
 /** Número de bytes mínimo a leer del stream para validar el magic byte. */

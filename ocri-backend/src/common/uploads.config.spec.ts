@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import type { StorageEngine } from 'multer';
 import { Readable } from 'node:stream';
 import {
+  DOC_TYPE_EXTENSIONS,
   MAX_FILE_SIZE,
   MAX_TOTAL_UPLOAD_BYTES,
   adendaDir,
@@ -171,6 +172,14 @@ describe('uploads.config', () => {
       await expect(
         runUpload('fake-big.docx', Buffer.from('<html>not a zip file</html>')),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('restringe CONVENIO_FIRMADO solo a .pdf sin alterar NOTIFICACION_RECHAZO ni SOLICITUD_*', () => {
+      expect([...DOC_TYPE_EXTENSIONS.CONVENIO_FIRMADO]).toEqual(['.pdf']);
+      expect(DOC_TYPE_EXTENSIONS.NOTIFICACION_RECHAZO).toBeUndefined();
+      expect(DOC_TYPE_EXTENSIONS.SOLICITUD_PLAN_TRABAJO).toBeUndefined();
+      expect(DOC_TYPE_EXTENSIONS.SOLICITUD_INFORME_SEMESTRAL).toBeUndefined();
+      expect(DOC_TYPE_EXTENSIONS.SOLICITUD_INFORME_FINAL).toBeUndefined();
     });
   });
 });
