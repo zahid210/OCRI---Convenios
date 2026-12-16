@@ -24,6 +24,7 @@ import {
   adendaOpinionDir,
   agreementDir,
   currentLimaYear,
+  matchTempProposalPrefix,
   normalizeAgreementCode,
   normalizeUploadName,
   opinionDir,
@@ -3204,14 +3205,17 @@ export class ProcessService {
       where: { agreement_id: BigInt(agreementId) },
       select: { id: true, file_path: true },
     });
-    // Soporta tanto el prefijo histórico `propuestas/{año}/propuesta-{id}/`
-    // como el prefijo temporal `propuestas/{año}/tmp-{uuid}/` de creación atómica.
-    const proposalRe = new RegExp(
-      `^(propuestas/\\d{4}/(?:propuesta-${String(agreement.id)}|tmp-[a-f0-9-]+))/`,
+    // Soporta `propuestas/{año}/propuesta-{id}/`, el nuevo prefijo temporal
+    // `tmp/{año}/{uuid}/` y el prefijo anterior `propuestas/{año}/tmp-{uuid}/`.
+    const proposalByIdRe = new RegExp(
+      `^(propuestas/\\d{4}/propuesta-${String(agreement.id)})/`,
     );
     const detectedDirs = new Set<string>();
     for (const doc of existingDocsForPrefix) {
-      const match = doc.file_path.match(proposalRe)?.[1];
+      const match =
+        matchTempProposalPrefix(doc.file_path) ??
+        doc.file_path.match(proposalByIdRe)?.[1] ??
+        null;
       if (match && match !== targetDir) {
         detectedDirs.add(match);
       }

@@ -7,12 +7,14 @@ import {
   MAX_TOTAL_UPLOAD_BYTES,
   adendaDir,
   agreementDir,
+  matchTempProposalPrefix,
   normalizeAgreementCode,
   normalizeUploadName,
   opinionDir,
   proposalDir,
   safeMulterOptions,
   sanitizeUploadName,
+  tempProposalDir,
 } from './uploads.config';
 
 describe('uploads.config', () => {
@@ -31,6 +33,16 @@ describe('uploads.config', () => {
       expect(adendaDir('013-2025', null, 1)).toBe(
         '2025/013-2025/adendas/adenda-01',
       );
+      expect(tempProposalDir('2026-05-10T00:00:00Z', 'abc-123')).toBe(
+        'tmp/2026/abc-123',
+      );
+      expect(matchTempProposalPrefix('tmp/2026/abc-123/dictamen.pdf')).toBe(
+        'tmp/2026/abc-123',
+      );
+      expect(
+        matchTempProposalPrefix('propuestas/2026/tmp-abc-123/dictamen.pdf'),
+      ).toBe('propuestas/2026/tmp-abc-123');
+      expect(matchTempProposalPrefix('2026/001-2026/dictamen.pdf')).toBeNull();
     });
 
     it('rechaza path traversal en códigos de convenio o dependencia', () => {

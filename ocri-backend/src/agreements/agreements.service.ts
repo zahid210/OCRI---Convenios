@@ -7,18 +7,18 @@ import {
   Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditActor, AuditService } from '../audit/audit.service';
 import {
   UploadFile,
-  currentLimaYear,
   DOC_TYPE_EXTENSIONS,
+  matchTempProposalPrefix,
   normalizeAgreementCode,
   normalizeUploadName,
   proposalDir,
   storeUploadedDocument,
+  tempProposalDir,
 } from '../common/uploads.config';
 import {
   CONVENTION_STATUSES,
@@ -190,7 +190,7 @@ export class AgreementsService {
       })),
     ];
 
-    const tempProposalDir = `propuestas/${currentLimaYear(now)}/tmp-${randomUUID()}`;
+    const tempDir = tempProposalDir(now);
     const uploadedPaths: string[] = [];
     let agr: Prisma.agreementsGetPayload<{ include: typeof agreementIncludes }>;
 
@@ -202,7 +202,7 @@ export class AgreementsService {
           spec.file,
           null,
           now,
-          { customDir: tempProposalDir },
+          { customDir: tempDir },
         );
         uploadedPaths.push(spec.relPath);
       }
@@ -736,11 +736,10 @@ export class AgreementsService {
     // Purga en OBS después del commit; best-effort (no revierte el borrado).
     const failed = await this.purgeFiles(filePaths);
     const prefixesToPurge = new Set<string>();
-    const tempPrefixRe = /^(propuestas\/\d{4}\/tmp-[a-f0-9-]+)\//;
     for (const relPath of filePaths) {
       if (!relPath) continue;
-      const m = relPath.match(tempPrefixRe);
-      if (m?.[1]) prefixesToPurge.add(m[1]);
+      const tempPrefix = matchTempProposalPrefix(relPath);
+      if (tempPrefix) prefixesToPurge.add(tempPrefix);
     }
     if (!deletedInfo.tramite_code) {
       prefixesToPurge.add(proposalDir(agreement.id, agreement.created_at));

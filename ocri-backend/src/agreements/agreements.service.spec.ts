@@ -179,7 +179,7 @@ describe('AgreementsService · creación atómica de propuesta sin código (Etap
     expect(txDocsCreateMany).toHaveBeenCalledTimes(1);
     expect(txEventsCreate).toHaveBeenCalledTimes(1);
     const firstDir = (putUnique.mock.calls[0] as [string])[0];
-    expect(firstDir).toMatch(/^propuestas\/\d{4}\/tmp-[0-9a-f-]+$/);
+    expect(firstDir).toMatch(/^tmp\/\d{4}\/[0-9a-f-]+$/);
     expect(putUnique).toHaveBeenCalledWith(
       firstDir,
       'dictamen.pdf',
@@ -303,9 +303,9 @@ describe('AgreementsService · findAll usa select explícito (M3)', () => {
 });
 
 describe('AgreementsService · remove limpia tmp-{uuid}, propuesta-{id} y usa DeleteObjects en lote', () => {
-  it('purga archivos con removeManyRel y elimina prefijos tmp-{uuid} y propuesta-{id}', async () => {
+  it('purga archivos con removeManyRel y elimina prefijos tmp/{año}/{uuid}, legacy tmp-{uuid} y propuesta-{id}', async () => {
     const removeManyRel = jest.fn(() =>
-      Promise.resolve({ deleted: ['a', 'b'], failed: [] }),
+      Promise.resolve({ deleted: ['a', 'b', 'c'], failed: [] }),
     );
     const removePrefix = jest.fn(() => Promise.resolve());
     const prisma = {
@@ -317,7 +317,8 @@ describe('AgreementsService · remove limpia tmp-{uuid}, propuesta-{id} y usa De
             title: 'Propuesta test',
             created_at: new Date('2026-05-10T12:00:00Z'),
             documents: [
-              { file_path: 'propuestas/2026/tmp-abc123/dictamen.pdf' },
+              { file_path: 'tmp/2026/aa11bb22-cc33-4dd4/dictamen.pdf' },
+              { file_path: 'propuestas/2026/tmp-abc123/anexo.pdf' },
               { file_path: 'propuestas/2026/propuesta-42/oficio.pdf' },
             ],
           }),
@@ -337,9 +338,11 @@ describe('AgreementsService · remove limpia tmp-{uuid}, propuesta-{id} y usa De
     await service.remove(42);
 
     expect(removeManyRel).toHaveBeenCalledWith([
-      'propuestas/2026/tmp-abc123/dictamen.pdf',
+      'tmp/2026/aa11bb22-cc33-4dd4/dictamen.pdf',
+      'propuestas/2026/tmp-abc123/anexo.pdf',
       'propuestas/2026/propuesta-42/oficio.pdf',
     ]);
+    expect(removePrefix).toHaveBeenCalledWith('tmp/2026/aa11bb22-cc33-4dd4');
     expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/tmp-abc123');
     expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/propuesta-42');
   });

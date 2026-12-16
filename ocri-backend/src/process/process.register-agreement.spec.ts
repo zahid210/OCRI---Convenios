@@ -271,10 +271,11 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     );
   });
 
-  it('resuelve colisión intra-lote entre tmp-{uuid}/ y propuesta-{id}/ sin sobrescribir ni duplicar file_path', async () => {
+  it('resuelve colisión intra-lote y limpia tanto tmp/{año}/{uuid}/ como el prefijo legacy propuestas/{año}/tmp-{uuid}/', async () => {
     prismaDocsFindMany.mockResolvedValueOnce([
-      { id: 101n, file_path: 'propuestas/2026/tmp-abc123/anexo.pdf' },
-      { id: 102n, file_path: 'propuestas/2026/propuesta-42/anexo.pdf' },
+      { id: 101n, file_path: 'tmp/2026/aa11-bb22/anexo.pdf' },
+      { id: 102n, file_path: 'propuestas/2026/tmp-abc123/anexo.pdf' },
+      { id: 103n, file_path: 'propuestas/2026/propuesta-42/anexo.pdf' },
     ]);
 
     await service.registerAgreement(
@@ -290,12 +291,16 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     );
 
     expect(copyRel).toHaveBeenCalledWith(
-      'propuestas/2026/tmp-abc123/anexo.pdf',
+      'tmp/2026/aa11-bb22/anexo.pdf',
       '2026/007-2026/anexo.pdf',
     );
     expect(copyRel).toHaveBeenCalledWith(
-      'propuestas/2026/propuesta-42/anexo.pdf',
+      'propuestas/2026/tmp-abc123/anexo.pdf',
       '2026/007-2026/anexo(1).pdf',
+    );
+    expect(copyRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/anexo.pdf',
+      '2026/007-2026/anexo(2).pdf',
     );
     expect(txDocUpdate).toHaveBeenCalledWith({
       where: { id: 102n },
@@ -303,6 +308,15 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
         file_path: '2026/007-2026/anexo(1).pdf',
       }) as Record<string, unknown>,
     });
+    expect(txDocUpdate).toHaveBeenCalledWith({
+      where: { id: 103n },
+      data: expect.objectContaining({
+        file_path: '2026/007-2026/anexo(2).pdf',
+      }) as Record<string, unknown>,
+    });
+    expect(removePrefix).toHaveBeenCalledWith('tmp/2026/aa11-bb22');
+    expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/tmp-abc123');
+    expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/propuesta-42');
   });
 
   it('paraleliza CopyObject hasta 8 y revierte todas las copias asentadas ante fallo parcial', async () => {

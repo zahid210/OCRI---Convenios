@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import type { StorageEngine } from 'multer';
+import { randomUUID } from 'crypto';
 import { basename, extname } from 'path';
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 
@@ -58,6 +59,31 @@ export function proposalDir(
 ): string {
   const year = currentLimaYear(createdAt ? new Date(createdAt) : new Date());
   return `propuestas/${year}/propuesta-${String(agreementId)}`;
+}
+
+/**
+ * Prefijo temporal relativo para subidas atómicas previas al commit de creación
+ * de propuesta: `tmp/{año}/{uuid}` (con `S3_PREFIX=OCRI_convenios` genera
+ * `OCRI_convenios/tmp/{año}/{uuid}/`, compatible con una única regla Lifecycle).
+ */
+export function tempProposalDir(
+  createdAt: Date | string | null = new Date(),
+  uuid: string = randomUUID(),
+): string {
+  const year = currentLimaYear(createdAt ? new Date(createdAt) : new Date());
+  return `tmp/${year}/${uuid}`;
+}
+
+const TEMP_PROPOSAL_PREFIX_RE =
+  /^(tmp\/\d{4}\/[a-f0-9-]+|propuestas\/\d{4}\/tmp-[a-f0-9-]+)\//;
+
+/**
+ * Extrae el prefijo temporal de una ruta relativa de documento, soportando
+ * tanto el formato actual (`tmp/{año}/{uuid}/`) como el anterior
+ * (`propuestas/{año}/tmp-{uuid}/`).
+ */
+export function matchTempProposalPrefix(filePath: string): string | null {
+  return filePath.match(TEMP_PROPOSAL_PREFIX_RE)?.[1] ?? null;
 }
 
 /** Año calendario actual en hora oficial de Perú (America/Lima, UTC-5). */
