@@ -9,7 +9,7 @@ import { StorageService } from './storage.service';
 
 describe('StorageService', () => {
   let service: StorageService;
-  const mockSend = jest.fn<Promise<unknown>, [unknown]>();
+  const mockSend = jest.fn<Promise<unknown>, [unknown, unknown?]>();
   const sentCommand = (index: number): unknown =>
     mockSend.mock.calls[index]?.[0];
 
@@ -142,6 +142,60 @@ describe('StorageService', () => {
         { Key: 'convenios/propuestas/2026/propuesta-1/a.pdf' },
         { Key: 'convenios/propuestas/2026/propuesta-1/b.pdf' },
       ]);
+    });
+  });
+
+  describe('seguridad de endpoint, claves, lifecycle y healthCheck', () => {
+    it('rechaza S3_ENDPOINT sin HTTPS en onModuleInit (salvo localhost en desarrollo)', () => {
+      process.env.S3_ENDPOINT = 'http://obs.example.com';
+      const s = new StorageService();
+      expect(() => s.onModuleInit()).toThrow('debe usar HTTPS');
+
+      process.env.S3_ENDPOINT = 'http://localhost:9000';
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      expect(() => new StorageService().onModuleInit()).toThrow(
+        'debe usar HTTPS',
+      );
+      process.env.NODE_ENV = prevEnv;
+    });
+
+    it('rechaza segmentos relativos y caracteres nulos en keyFor', () => {
+      expect(() => service.keyFor('../boletas/secreto.pdf')).toThrow(
+        'Ruta S3 inválida',
+      );
+      expect(() => service.keyFor('2026/./a.pdf')).toThrow('Ruta S3 inválida');
+      expect(() => service.keyFor('2026/a\0.pdf')).toThrow('Ruta S3 inválida');
+      expect(service.keyFor('2026/R.R. N° 1.pdf')).toBe(
+        'convenios/2026/R.R. N° 1.pdf',
+      );
+    });
+
+    it('healthCheck usa AbortSignal y no filtra detalles internos del SDK', async () => {
+      mockSend.mockRejectedValueOnce(
+        Object.assign(new Error('InvalidAccessKeyId AK=SENSITIVE endpoint'), {
+          name: 'AccessDenied',
+          $metadata: { httpStatusCode: 403 },
+        }),
+      );
+
+      const res = await service.healthCheck();
+
+      expect(res.ok).toBe(false);
+      expect(res.message).toBe('S3 no accesible (HTTP 403).');
+      expect(res.message).not.toContain('SENSITIVE');
+      const opts = mockSend.mock.calls[0]?.[1] as
+        { abortSignal?: AbortSignal } | undefined;
+      expect(opts?.abortSignal).toBeDefined();
+    });
+
+    it('onModuleDestroy cierra el cliente S3', () => {
+      const destroy = jest.fn();
+      (service as unknown as { client: { destroy: jest.Mock } }).client = {
+        destroy,
+      };
+      service.onModuleDestroy();
+      expect(destroy).toHaveBeenCalledTimes(1);
     });
   });
 });

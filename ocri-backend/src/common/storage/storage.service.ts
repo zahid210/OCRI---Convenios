@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import {
   S3Client,
   GetObjectCommand,
@@ -44,8 +49,16 @@ const CONTENT_TYPES: Record<string, string> = {
  * proceso no arranca sin ellas) y toda operación que falla lanza. Así, si el
  * bucket no está disponible, la petición falla y no se persiste nada.
  */
+const S3_CONNECT_TIMEOUT_MS = 5_000;
+const S3_SOCKET_TIMEOUT_MS = 30_000;
+const S3_REQUEST_TIMEOUT_MS = 60_000;
+const S3_HEALTHCHECK_TIMEOUT_MS = 6_000;
+const S3_MAX_ATTEMPTS = 3;
+const S3_MAX_SOCKETS = 50;
+const S3_KEEPALIVE_MS = 30_000;
+
 @Injectable()
-export class StorageService implements OnModuleInit {
+export class StorageService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StorageService.name);
   private client: S3Client | null = null;
   private readonly putLocks = new Map<string, Promise<void>>();
@@ -63,10 +76,41 @@ export class StorageService implements OnModuleInit {
       );
     }
     const c = this.cfg();
+    this.assertSecureEndpoint(c.endpoint);
     this.s3();
     this.logger.log(
       `Almacenamiento S3: bucket ${c.bucket}, prefijo ${c.prefix || '(raíz)'}, endpoint ${c.endpoint}`,
     );
+  }
+
+  onModuleDestroy(): void {
+    if (this.client && typeof this.client.destroy === 'function') {
+      this.client.destroy();
+    }
+    this.client = null;
+  }
+
+  /**
+   * Exige HTTPS en `S3_ENDPOINT` para garantizar cifrado en tránsito. Solo
+   * permite HTTP hacia localhost/127.0.0.1 fuera de producción (p. ej. MinIO local).
+   */
+  private assertSecureEndpoint(endpoint: string): void {
+    let parsed: URL;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      throw new Error(`S3_ENDPOINT no es una URL válida: "${endpoint}".`);
+    }
+    if (parsed.protocol === 'https:') return;
+    const isLocalDev =
+      process.env.NODE_ENV !== 'production' &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (!isLocalDev) {
+      throw new Error(
+        `S3_ENDPOINT debe usar HTTPS (recibido: "${parsed.protocol}//${parsed.host}").`,
+      );
+    }
   }
 
   private cfg() {
@@ -100,8 +144,15 @@ export class StorageService implements OnModuleInit {
 
   /** Clave completa en el bucket (con el prefijo S3_PREFIX). */
   keyFor(relPath: string): string {
+    if (relPath.includes('\0')) {
+      throw new Error('Ruta S3 inválida: contiene caracteres nulos.');
+    }
+    const segments = relPath.split('/').filter(Boolean);
+    if (segments.some((seg) => seg === '.' || seg === '..')) {
+      throw new Error('Ruta S3 inválida: no se permiten segmentos relativos.');
+    }
     const c = this.cfg();
-    const clean = relPath.split('/').filter(Boolean).join('/');
+    const clean = segments.join('/');
     return c.prefix ? `${c.prefix}/${clean}` : clean;
   }
 
@@ -116,6 +167,20 @@ export class StorageService implements OnModuleInit {
           secretAccessKey: c.secretAccessKey,
         },
         forcePathStyle: c.forcePathStyle,
+        maxAttempts: S3_MAX_ATTEMPTS,
+        retryMode: 'standard',
+        requestHandler: {
+          connectionTimeout: S3_CONNECT_TIMEOUT_MS,
+          socketTimeout: S3_SOCKET_TIMEOUT_MS,
+          requestTimeout: S3_REQUEST_TIMEOUT_MS,
+          throwOnRequestTimeout: true,
+          httpsAgent: {
+            keepAlive: true,
+            keepAliveMsecs: S3_KEEPALIVE_MS,
+            maxSockets: S3_MAX_SOCKETS,
+            maxFreeSockets: 10,
+          },
+        },
         requestChecksumCalculation: 'WHEN_REQUIRED',
         responseChecksumValidation: 'WHEN_REQUIRED',
       });
@@ -381,20 +446,17 @@ export class StorageService implements OnModuleInit {
       };
     }
     const c = this.cfg();
-    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      S3_HEALTHCHECK_TIMEOUT_MS,
+    );
     try {
-      // El HeadBucket debe ser acotado: si el endpoint no responde, /health no
-      // debe colgarse (timeouts por defecto del SDK pueden superar el tiempo del
-      // healthcheck de Docker y marcar el contenedor como unhealthy).
-      await Promise.race([
-        this.s3().send(new HeadBucketCommand({ Bucket: c.bucket })),
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(
-            () => reject(new Error('timeout (6s) al verificar S3')),
-            6000,
-          );
-        }),
-      ]);
+      // El HeadBucket cancela realmente el socket vía AbortSignal si excede 6 s,
+      // evitando conexiones colgadas y sin bloquear el healthcheck de Docker.
+      await this.s3().send(new HeadBucketCommand({ Bucket: c.bucket }), {
+        abortSignal: controller.signal,
+      });
       return {
         configured: true,
         ok: true,
@@ -402,22 +464,45 @@ export class StorageService implements OnModuleInit {
         message: `S3 conectado (${c.bucket}${c.prefix ? `, prefijo ${c.prefix}` : ''}).`,
       };
     } catch (err) {
+      const aborted = controller.signal.aborted;
+      const detail = aborted
+        ? `timeout (${S3_HEALTHCHECK_TIMEOUT_MS / 1000}s)`
+        : sanitizeS3HealthError(err);
+      this.logger.warn(
+        `Healthcheck S3 falló (${detail}): ${erroToString(err)}`,
+      );
       return {
         configured: true,
         ok: false,
         bucket: c.bucket,
-        message: `S3 no accesible: ${erroToString(err)}`,
+        message: `S3 no accesible (${detail}).`,
       };
     } finally {
-      // Cancela el temporizador si ganó el HeadBucket (timeout sigue pendiente
-      // hasta 6 s por cada /health si no se limpia).
-      if (timeout) clearTimeout(timeout);
+      clearTimeout(timeout);
     }
   }
 }
 
 function erroToString(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function sanitizeS3HealthError(err: unknown): string {
+  const e = err as {
+    name?: string;
+    code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  if (e?.$metadata?.httpStatusCode) {
+    return `HTTP ${e.$metadata.httpStatusCode}`;
+  }
+  if (e?.code && /^[A-Z0-9_]+$/i.test(e.code)) {
+    return e.code;
+  }
+  if (e?.name && /^[A-Za-z0-9_]+$/.test(e.name)) {
+    return e.name;
+  }
+  return 'error de conexión';
 }
 
 /** ¿El error corresponde a "el objeto no existe" (404/NoSuchKey)? */
