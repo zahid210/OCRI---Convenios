@@ -76,9 +76,10 @@ async function bootstrap() {
     helmet({
       crossOriginResourcePolicy: { policy: 'same-origin' },
       contentSecurityPolicy: {
-        useDefaults: true,
+        useDefaults: false,
         directives: {
           defaultSrc: ["'none'"],
+          scriptSrc: ["'none'"],
           frameAncestors: ["'none'"],
           baseUri: ["'none'"],
           formAction: ["'self'"],

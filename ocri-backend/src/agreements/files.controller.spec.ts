@@ -115,7 +115,40 @@ describe('FilesController · seguridad de descarga (A-2, A-3, M-4)', () => {
     );
 
     expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['referrer-policy']).toBe('no-referrer');
     expect(res.headers['content-disposition']).toBe('inline');
+  });
+
+  it('preserva la extensión real del archivo cuando ?name= intenta cambiarla', async () => {
+    findUnique.mockResolvedValueOnce({
+      file_path: '2026/001-2026/convenio.pdf',
+      stage: 'ETAPA_2_REGISTRO',
+      opinion_request_id: null,
+      document_types: { code: 'CONVENIO_FIRMADO' },
+      agreements: { process_status: 'PUBLICADO' },
+    });
+    const stream = new PassThrough();
+    getObjectStream.mockResolvedValueOnce({
+      stream,
+      contentType: 'application/pdf',
+      length: 0,
+    });
+    const res = mockResponse();
+
+    await controller.serveById(
+      5,
+      {
+        user: { id: 1, email: 'a@uncp.edu.pe', role: 'admin' },
+        query: { name: 'evil.html' },
+      } as never,
+      res as never,
+    );
+
+    expect(res.headers['content-disposition']).toBe(
+      'attachment; filename="evil.pdf"',
+    );
+    expect(res.headers['content-length']).toBe('0');
   });
 
   it('oculta al viewer documentos internos aunque tengan stage ETAPA_2_REGISTRO', async () => {

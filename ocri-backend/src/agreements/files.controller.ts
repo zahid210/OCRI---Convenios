@@ -65,12 +65,19 @@ export class FilesController {
 
     res.setHeader('Content-Type', remote.contentType);
     res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const realExt = extname(relPath).toLowerCase();
     if (downloadName) {
+      const safeName = enforceExtension(
+        sanitizeDownloadName(downloadName),
+        realExt,
+      );
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="${sanitizeDownloadName(downloadName)}"`,
+        `attachment; filename="${safeName}"`,
       );
-    } else if (extname(relPath).toLowerCase() === '.pdf') {
+    } else if (realExt === '.pdf') {
       res.setHeader('Content-Disposition', 'inline');
     } else {
       res.setHeader(
@@ -78,7 +85,7 @@ export class FilesController {
         `attachment; filename="${sanitizeDownloadName(basename(relPath))}"`,
       );
     }
-    if (remote.length) {
+    if (remote.length !== undefined) {
       res.setHeader('Content-Length', String(remote.length));
     }
 
@@ -156,4 +163,20 @@ export class FilesController {
 
     return this.pipeObject(res, doc.file_path, downloadName);
   }
+}
+
+/**
+ * Conserva la extensión real del objeto almacenado cuando el cliente sugiere
+ * un nombre vía `?name=`, evitando que un PDF se descargue como `.html`/`.exe`.
+ */
+function enforceExtension(safeName: string, realExt: string): string {
+  if (!realExt || safeName.toLowerCase().endsWith(realExt)) {
+    return safeName;
+  }
+  const existingExt = extname(safeName);
+  const base =
+    existingExt && /^\.[a-z0-9]{1,8}$/i.test(existingExt)
+      ? safeName.slice(0, -existingExt.length)
+      : safeName;
+  return `${base || 'documento'}${realExt}`;
 }
