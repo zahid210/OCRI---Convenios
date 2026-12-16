@@ -35,7 +35,11 @@ import {
   PdfMergerService,
   normalizeOficioNumber,
 } from '../common/pdf-merger.service';
-import { StorageService } from '../common/storage/storage.service';
+import {
+  S3_MAX_CONCURRENCY,
+  StorageService,
+  runWithConcurrency,
+} from '../common/storage/storage.service';
 import {
   buildOficioHeaderHtml,
   buildOficioRectoradoReferencia,
@@ -2707,6 +2711,7 @@ export class ProcessService {
       docTypeId = docType?.id ?? null;
     }
 
+    let persistedGeneratedExpediente = false;
     const updated = await this.prisma
       .$transaction(
         async (tx) => {
@@ -2734,6 +2739,7 @@ export class ProcessService {
                   updated_at: new Date(),
                 },
               });
+              persistedGeneratedExpediente = true;
               await this.logEvent(
                 BigInt(agreementId),
                 'EXPEDIENTE_GENERADO',
@@ -2765,12 +2771,26 @@ export class ProcessService {
         if (generatedRelPath) {
           try {
             await this.storage.removeRel(generatedRelPath);
-          } catch {
-            // best-effort cleanup
+          } catch (cleanupErr) {
+            this.logger.warn(
+              `No se pudo revertir el expediente generado ${generatedRelPath}: ${cleanupErr}`,
+            );
           }
         }
         throw err;
       });
+
+    // Si otra petición concurrente ya había persistido un expediente técnico,
+    // el PDF recién subido no se referenció en BD: purgarlo para no dejar huérfano.
+    if (generatedRelPath && !persistedGeneratedExpediente) {
+      try {
+        await this.storage.removeRel(generatedRelPath);
+      } catch (cleanupErr) {
+        this.logger.warn(
+          `No se pudo purgar el expediente redundante ${generatedRelPath}: ${cleanupErr}`,
+        );
+      }
+    }
 
     return serializeBigInt(updated);
   }
@@ -3207,7 +3227,33 @@ export class ProcessService {
       oldPath: string;
       newPath: string;
       oldPrefixWithSlash: string;
+      renamed: boolean;
     }> = [];
+
+    const purgeRelPathsBestEffort = async (
+      paths: string[],
+      contextLabel: string,
+    ): Promise<void> => {
+      if (paths.length === 0) return;
+      if (typeof this.storage.removeManyRel === 'function') {
+        const { failed } = await this.storage.removeManyRel(paths);
+        if (failed.length > 0) {
+          this.logger?.warn?.(
+            `${contextLabel}: ${failed.length} objeto(s) no pudieron eliminarse en S3 (${failed.map((f) => f.path).join(', ')})`,
+          );
+        }
+        return;
+      }
+      await runWithConcurrency(paths, S3_MAX_CONCURRENCY, async (relPath) => {
+        try {
+          await this.storage.removeRel(relPath);
+        } catch (err) {
+          this.logger?.warn?.(
+            `${contextLabel}: no se pudo eliminar ${relPath}: ${err}`,
+          );
+        }
+      });
+    };
 
     if (shouldRelocateProposal) {
       const plannedMoves: Array<{
@@ -3215,24 +3261,59 @@ export class ProcessService {
         oldPath: string;
         newPath: string;
         oldPrefixWithSlash: string;
+        renamed: boolean;
       }> = [];
+      // Desambigua colisiones intra-lote (p. ej. mismo nombre en tmp-{uuid}/
+      // y en propuesta-{id}/) antes de copiar, evitando sobrescritura silenciosa.
+      const usedDestPaths = new Set<string>();
       for (const doc of existingDocsForPrefix) {
         const matchedDir = oldProposalDirs.find((dir) =>
           doc.file_path.startsWith(`${dir}/`),
         );
         if (!matchedDir) continue;
         const oldPrefixWithSlash = `${matchedDir}/`;
+        const baseNewPath = `${targetDir}/${doc.file_path.slice(oldPrefixWithSlash.length)}`;
+        let finalNewPath = baseNewPath;
+        let renamed = false;
+        if (usedDestPaths.has(finalNewPath)) {
+          finalNewPath = disambiguateDestPath(baseNewPath, usedDestPaths);
+          renamed = true;
+        }
+        usedDestPaths.add(finalNewPath);
         plannedMoves.push({
           id: doc.id,
           oldPath: doc.file_path,
-          newPath: `${targetDir}/${doc.file_path.slice(oldPrefixWithSlash.length)}`,
+          newPath: finalNewPath,
           oldPrefixWithSlash,
+          renamed,
         });
       }
 
-      if (typeof this.storage.exists === 'function') {
-        for (const item of plannedMoves) {
-          if (await this.storage.exists(item.newPath)) {
+      if (
+        typeof this.storage.exists === 'function' &&
+        plannedMoves.length > 0
+      ) {
+        const existsResults = await runWithConcurrency(
+          plannedMoves,
+          S3_MAX_CONCURRENCY,
+          async (item) => ({
+            path: item.newPath,
+            exists: await this.storage.exists(item.newPath),
+          }),
+          { stopOnError: true },
+        );
+        for (const res of existsResults) {
+          if (!res) continue;
+          if (res.status === 'rejected') {
+            throw res.reason instanceof Error
+              ? res.reason
+              : new Error(
+                  typeof res.reason === 'string'
+                    ? res.reason
+                    : 'Error al verificar destino en S3',
+                );
+          }
+          if (res.value.exists) {
             throw new ConflictException(
               `Ya existe un archivo en el destino S3 para el código ${effectiveResolution}.`,
             );
@@ -3240,20 +3321,40 @@ export class ProcessService {
         }
       }
 
-      try {
-        for (const item of plannedMoves) {
-          await this.storage.copyRel(item.oldPath, item.newPath);
-          movedDocs.push(item);
-        }
-      } catch (copyErr) {
-        for (const copied of movedDocs) {
-          try {
-            await this.storage.removeRel(copied.newPath);
-          } catch {
-            // best-effort rollback
+      if (plannedMoves.length > 0) {
+        const copyResults = await runWithConcurrency(
+          plannedMoves,
+          S3_MAX_CONCURRENCY,
+          async (item) => {
+            await this.storage.copyRel(item.oldPath, item.newPath);
+            return item;
+          },
+          { stopOnError: true },
+        );
+
+        let firstCopyError: unknown = null;
+        for (const res of copyResults) {
+          if (!res) continue;
+          if (res.status === 'fulfilled') {
+            movedDocs.push(res.value);
+          } else if (firstCopyError === null) {
+            firstCopyError = res.reason;
           }
         }
-        throw copyErr;
+
+        if (firstCopyError !== null) {
+          await purgeRelPathsBestEffort(
+            movedDocs.map((m) => m.newPath),
+            'Rollback CopyObject en registerAgreement',
+          );
+          throw firstCopyError instanceof Error
+            ? firstCopyError
+            : new Error(
+                typeof firstCopyError === 'string'
+                  ? firstCopyError
+                  : 'Error al copiar objeto en S3',
+              );
+        }
       }
     }
 
@@ -3340,7 +3441,12 @@ export class ProcessService {
         if (movedDocs.length > 0) {
           const targetPrefixWithSlash = `${targetDir}/`;
           const groupedByPrefix = new Map<string, bigint[]>();
+          const renamedMoves: typeof movedDocs = [];
           for (const moved of movedDocs) {
+            if (moved.renamed) {
+              renamedMoves.push(moved);
+              continue;
+            }
             const list = groupedByPrefix.get(moved.oldPrefixWithSlash) ?? [];
             list.push(moved.id);
             groupedByPrefix.set(moved.oldPrefixWithSlash, list);
@@ -3353,6 +3459,12 @@ export class ProcessService {
               WHERE agreement_id = ${BigInt(agreementId)}
                 AND id IN (${Prisma.join(movedIds)})
             `;
+          }
+          for (const moved of renamedMoves) {
+            await tx.documents.update({
+              where: { id: moved.id },
+              data: { file_path: moved.newPath, updated_at: now },
+            });
           }
         }
 
@@ -3444,14 +3556,11 @@ export class ProcessService {
       { maxWait: 10000, timeout: 30000 },
     ).catch(async (error) => {
       // Si falló la transacción, purgar las copias recién creadas en {año}/{código}/
-      // para conservar intacta la carpeta original de la propuesta.
-      for (const copied of movedDocs) {
-        try {
-          await this.storage.removeRel(copied.newPath);
-        } catch {
-          // best-effort rollback
-        }
-      }
+      // en lote para conservar intacta la carpeta original de la propuesta.
+      await purgeRelPathsBestEffort(
+        movedDocs.map((c) => c.newPath),
+        'Rollback transacción en registerAgreement',
+      );
       // Carrera simultánea: la BD cortó por restricción @unique de código/resolución.
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -3465,19 +3574,16 @@ export class ProcessService {
     });
 
     // Purga cualquier CONVENIO_FIRMADO previo (subido en decisión de Rectorado).
-    for (const prev of priorSignedDocs) {
-      if (prev.file_path && prev.file_path !== savedSignedPath) {
-        try {
-          await this.storage.removeRel(prev.file_path);
-        } catch {
-          // best-effort cleanup
-        }
-      }
-    }
+    await purgeRelPathsBestEffort(
+      priorSignedDocs
+        .map((prev) => prev.file_path)
+        .filter((p): p is string => Boolean(p) && p !== savedSignedPath),
+      'Purga de CONVENIO_FIRMADO previo',
+    );
 
-    // Tras el commit exitoso, purgar cada prefijo `propuestas/{año}/.../`
+    // Tras el commit exitoso, purgar cada prefijo temporal/de propuesta
     // solo si no queda ningún documento apuntando a esa carpeta; de lo contrario,
-    // eliminar únicamente los objetos movidos individualmente.
+    // eliminar en lote únicamente los objetos movidos.
     if (shouldRelocateProposal) {
       for (const oldDir of oldProposalDirs) {
         const oldPrefixWithSlash = `${oldDir}/`;
@@ -3499,17 +3605,12 @@ export class ProcessService {
             );
           }
         } else {
-          for (const moved of movedDocs.filter(
-            (m) => m.oldPrefixWithSlash === oldPrefixWithSlash,
-          )) {
-            try {
-              await this.storage.removeRel(moved.oldPath);
-            } catch (err) {
-              this.logger?.warn?.(
-                `No se pudo eliminar el objeto antiguo ${moved.oldPath}: ${err}`,
-              );
-            }
-          }
+          await purgeRelPathsBestEffort(
+            movedDocs
+              .filter((m) => m.oldPrefixWithSlash === oldPrefixWithSlash)
+              .map((m) => m.oldPath),
+            `Purga de objetos antiguos en ${oldDir}`,
+          );
         }
       }
     }
@@ -3587,4 +3688,29 @@ export class ProcessService {
       validity_status: validity,
     });
   }
+}
+
+/**
+ * Desambigua una ruta relativa destino contra un conjunto de rutas ya asignadas
+ * en el mismo lote (p. ej. `2026/001-2026/anexo.pdf` -> `2026/001-2026/anexo(1).pdf`).
+ */
+function disambiguateDestPath(basePath: string, used: Set<string>): string {
+  const slash = basePath.lastIndexOf('/');
+  const dir = slash >= 0 ? basePath.slice(0, slash) : '';
+  const filename = slash >= 0 ? basePath.slice(slash + 1) : basePath;
+  const dot = filename.lastIndexOf('.');
+  const stem = dot > 0 ? filename.slice(0, dot) : filename;
+  const ext = dot > 0 ? filename.slice(dot) : '';
+
+  for (let counter = 1; counter < 1000; counter += 1) {
+    const candidate = dir
+      ? `${dir}/${stem}(${counter})${ext}`
+      : `${stem}(${counter})${ext}`;
+    if (!used.has(candidate)) {
+      return candidate;
+    }
+  }
+  throw new Error(
+    `No se pudo desambiguar la ruta destino "${basePath}" (1000 colisiones en el mismo lote).`,
+  );
 }

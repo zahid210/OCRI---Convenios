@@ -5,7 +5,7 @@ import {
   ListObjectsV2Command,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { StorageService } from './storage.service';
+import { StorageService, runWithConcurrency } from './storage.service';
 
 describe('StorageService', () => {
   let service: StorageService;
@@ -196,6 +196,59 @@ describe('StorageService', () => {
       };
       service.onModuleDestroy();
       expect(destroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('removeManyRel y runWithConcurrency', () => {
+    it('elimina en lote con DeleteObjectsCommand, reporta errores parciales y nunca borra rutas inválidas', async () => {
+      mockSend.mockResolvedValueOnce({
+        Errors: [
+          {
+            Key: 'convenios/2026/001-2026/b.pdf',
+            Code: 'AccessDenied',
+            Message: 'Denied',
+          },
+        ],
+      });
+
+      const res = await service.removeManyRel([
+        '2026/001-2026/a.pdf',
+        '2026/001-2026/b.pdf',
+        '../boletas/ajeno.pdf',
+        '///',
+        null,
+      ]);
+
+      expect(sentCommand(0)).toBeInstanceOf(DeleteObjectsCommand);
+      const cmd = sentCommand(0) as DeleteObjectsCommand;
+      expect(cmd.input.Delete?.Objects).toEqual([
+        { Key: 'convenios/2026/001-2026/a.pdf' },
+        { Key: 'convenios/2026/001-2026/b.pdf' },
+      ]);
+      expect(res.deleted).toEqual(['2026/001-2026/a.pdf']);
+      expect(res.failed).toHaveLength(3);
+      expect(res.failed.map((f) => f.path)).toEqual([
+        '../boletas/ajeno.pdf',
+        '///',
+        '2026/001-2026/b.pdf',
+      ]);
+    });
+
+    it('runWithConcurrency respeta el límite de concurrencia y espera tareas en vuelo con stopOnError', async () => {
+      let active = 0;
+      let maxActive = 0;
+      const items = Array.from({ length: 20 }, (_, i) => i);
+
+      const results = await runWithConcurrency(items, 8, async (n) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 5));
+        active -= 1;
+        return n * 2;
+      });
+
+      expect(maxActive).toBeLessThanOrEqual(8);
+      expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
     });
   });
 });

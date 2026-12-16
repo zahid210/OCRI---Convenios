@@ -106,9 +106,14 @@ export class AgreementsService {
    * Devuelve las rutas que no se pudieron eliminar para trazabilidad.
    */
   private async purgeFiles(paths: (string | null)[]): Promise<string[]> {
+    const cleanPaths = paths.filter((p): p is string => Boolean(p));
+    if (cleanPaths.length === 0) return [];
+    if (typeof this.storage.removeManyRel === 'function') {
+      const { failed } = await this.storage.removeManyRel(cleanPaths);
+      return failed.map((f) => f.path);
+    }
     const failed: string[] = [];
-    for (const relPath of paths) {
-      if (!relPath) continue;
+    for (const relPath of cleanPaths) {
       try {
         await this.storage.removeRel(relPath);
       } catch (e) {
@@ -730,13 +735,25 @@ export class AgreementsService {
 
     // Purga en OBS después del commit; best-effort (no revierte el borrado).
     const failed = await this.purgeFiles(filePaths);
+    const prefixesToPurge = new Set<string>();
+    const tempPrefixRe = /^(propuestas\/\d{4}\/tmp-[a-f0-9-]+)\//;
+    for (const relPath of filePaths) {
+      if (!relPath) continue;
+      const m = relPath.match(tempPrefixRe);
+      if (m?.[1]) prefixesToPurge.add(m[1]);
+    }
     if (!deletedInfo.tramite_code) {
-      try {
-        await this.storage.removePrefix(
-          proposalDir(agreement.id, agreement.created_at),
-        );
-      } catch {
-        // best-effort
+      prefixesToPurge.add(proposalDir(agreement.id, agreement.created_at));
+    }
+    if (typeof this.storage.removePrefix === 'function') {
+      for (const prefixDir of prefixesToPurge) {
+        try {
+          await this.storage.removePrefix(prefixDir);
+        } catch (err) {
+          this.logger.warn(
+            `Convenio #${id} eliminado, pero no se pudo purgar el prefijo ${prefixDir}: ${err}`,
+          );
+        }
       }
     }
     if (failed.length > 0) {

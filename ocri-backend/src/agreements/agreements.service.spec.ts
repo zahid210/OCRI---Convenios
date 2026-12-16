@@ -301,3 +301,46 @@ describe('AgreementsService · findAll usa select explícito (M3)', () => {
     expect(sel._count).toEqual({ select: { documents: true } });
   });
 });
+
+describe('AgreementsService · remove limpia tmp-{uuid}, propuesta-{id} y usa DeleteObjects en lote', () => {
+  it('purga archivos con removeManyRel y elimina prefijos tmp-{uuid} y propuesta-{id}', async () => {
+    const removeManyRel = jest.fn(() =>
+      Promise.resolve({ deleted: ['a', 'b'], failed: [] }),
+    );
+    const removePrefix = jest.fn(() => Promise.resolve());
+    const prisma = {
+      agreements: {
+        findUnique: jest.fn(() =>
+          Promise.resolve({
+            id: 42n,
+            tramite_code: null,
+            title: 'Propuesta test',
+            created_at: new Date('2026-05-10T12:00:00Z'),
+            documents: [
+              { file_path: 'propuestas/2026/tmp-abc123/dictamen.pdf' },
+              { file_path: 'propuestas/2026/propuesta-42/oficio.pdf' },
+            ],
+          }),
+        ),
+        delete: jest.fn(() => Promise.resolve({})),
+      },
+    };
+    const module = await Test.createTestingModule({
+      providers: [
+        AgreementsService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: StorageService, useValue: { removeManyRel, removePrefix } },
+      ],
+    }).compile();
+    const service = module.get(AgreementsService);
+
+    await service.remove(42);
+
+    expect(removeManyRel).toHaveBeenCalledWith([
+      'propuestas/2026/tmp-abc123/dictamen.pdf',
+      'propuestas/2026/propuesta-42/oficio.pdf',
+    ]);
+    expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/tmp-abc123');
+    expect(removePrefix).toHaveBeenCalledWith('propuestas/2026/propuesta-42');
+  });
+});

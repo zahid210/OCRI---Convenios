@@ -164,4 +164,58 @@ describe('ProcessService · generateExpediente (reemplazo)', () => {
     // Misma clave: borrarla destruiría el archivo recién escrito.
     expect(removeRel).not.toHaveBeenCalled();
   });
+
+  it('finalizeExpediente purga el PDF generado si una petición concurrente ya registró el expediente', async () => {
+    const txDocsFindFirst = jest.fn(() => Promise.resolve({ id: 77n }));
+    const txAgUpdate = jest.fn(() => Promise.resolve(agreement));
+    const txLocal = {
+      documents: {
+        findFirst: txDocsFindFirst,
+        create: documentsCreate,
+      },
+      process_events: { create: jest.fn(() => Promise.resolve({})) },
+      agreements: {
+        findUnique: jest.fn(() => Promise.resolve(agreement)),
+        update: txAgUpdate,
+      },
+    };
+    const prismaLocal = {
+      agreements: {
+        findUnique: jest.fn(() => Promise.resolve(agreement)),
+      },
+      opinion_requests: {
+        findMany: jest.fn(() => Promise.resolve([{ status: 'VALIDADA' }])),
+      },
+      documents: {
+        findFirst: jest.fn(() => Promise.resolve(null)),
+      },
+      document_types: {
+        findFirst: jest.fn(() => Promise.resolve({ id: 5n })),
+      },
+      $transaction: jest.fn(
+        (fn: (t: typeof txLocal) => Promise<unknown>): Promise<unknown> =>
+          fn(txLocal),
+      ),
+    };
+    const mod = await Test.createTestingModule({
+      providers: [
+        ProcessService,
+        { provide: PrismaService, useValue: prismaLocal },
+        { provide: AppConfigService, useValue: {} },
+        {
+          provide: PdfMergerService,
+          useValue: { mergeOpinionResponses },
+        },
+        { provide: StorageService, useValue: { removeRel } },
+      ],
+    }).compile();
+    const svc = mod.get(ProcessService);
+
+    await svc.finalizeExpediente(1, 1);
+
+    expect(documentsCreate).not.toHaveBeenCalled();
+    expect(removeRel).toHaveBeenCalledWith(
+      '2026/999-2026/expediente-tecnico(1).pdf',
+    );
+  });
 });

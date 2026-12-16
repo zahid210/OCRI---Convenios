@@ -12,8 +12,11 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
   let copyRel: jest.Mock;
   let putUnique: jest.Mock;
   let removeRel: jest.Mock;
+  let removeManyRel: jest.Mock;
   let removePrefix: jest.Mock;
   let executeRaw: jest.Mock;
+  let txDocUpdate: jest.Mock;
+  let prismaDocsFindMany: jest.Mock;
   let responsablesCreateMany: jest.Mock;
   let deliverablesCreateMany: jest.Mock;
   let docCount: jest.Mock;
@@ -50,8 +53,13 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       Promise.resolve(`${dir}/${filename}`),
     );
     removeRel = jest.fn(() => Promise.resolve());
+    removeManyRel = jest.fn((paths: string[]) =>
+      Promise.resolve({ deleted: [...paths], failed: [] }),
+    );
     removePrefix = jest.fn(() => Promise.resolve());
     executeRaw = jest.fn(() => Promise.resolve(2));
+    txDocUpdate = jest.fn(() => Promise.resolve({}));
+    prismaDocsFindMany = jest.fn(() => Promise.resolve(proposalDocs));
     responsablesCreateMany = jest.fn(() => Promise.resolve({ count: 1 }));
     deliverablesCreateMany = jest.fn(() => Promise.resolve({ count: 4 }));
     docCount = jest.fn(() => Promise.resolve(0));
@@ -67,6 +75,7 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       $executeRaw: executeRaw,
       documents: {
         create: jest.fn(() => Promise.resolve({ id: 200n })),
+        update: txDocUpdate,
         count: jest.fn(() => Promise.resolve(0)),
         findMany: jest.fn(() => Promise.resolve([])),
         deleteMany: jest.fn(() => Promise.resolve({ count: 0 })),
@@ -94,7 +103,7 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
         findFirst: jest.fn(() => Promise.resolve(null)),
       },
       documents: {
-        findMany: jest.fn(() => Promise.resolve(proposalDocs)),
+        findMany: prismaDocsFindMany,
         count: docCount,
       },
       $transaction: jest.fn(
@@ -110,7 +119,13 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
         { provide: PdfMergerService, useValue: {} },
         {
           provide: StorageService,
-          useValue: { copyRel, putUnique, removeRel, removePrefix },
+          useValue: {
+            copyRel,
+            putUnique,
+            removeRel,
+            removeManyRel,
+            removePrefix,
+          },
         },
       ],
     }).compile();
@@ -203,14 +218,14 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
       ),
     ).rejects.toThrow(ConflictException);
 
-    // Purga las copias nuevas y el archivo firmado recién subido
+    // Purga las copias nuevas en lote y el archivo firmado recién subido
     expect(removeRel).toHaveBeenCalledWith(
       '2026/007-2026/convenio-firmado.pdf',
     );
-    expect(removeRel).toHaveBeenCalledWith('2026/007-2026/dictamen.pdf');
-    expect(removeRel).toHaveBeenCalledWith(
+    expect(removeManyRel).toHaveBeenCalledWith([
+      '2026/007-2026/dictamen.pdf',
       '2026/007-2026/opiniones/OAJ/oficio.pdf',
-    );
+    ]);
     // Nunca borra la carpeta original de la propuesta
     expect(removePrefix).not.toHaveBeenCalled();
   });
@@ -254,5 +269,80 @@ describe('ProcessService · registerAgreement reubica carpeta de propuesta en S3
     expect(agreementUpdateCalls[0][0].data.resolution_number).toBe(
       expectedCode,
     );
+  });
+
+  it('resuelve colisión intra-lote entre tmp-{uuid}/ y propuesta-{id}/ sin sobrescribir ni duplicar file_path', async () => {
+    prismaDocsFindMany.mockResolvedValueOnce([
+      { id: 101n, file_path: 'propuestas/2026/tmp-abc123/anexo.pdf' },
+      { id: 102n, file_path: 'propuestas/2026/propuesta-42/anexo.pdf' },
+    ]);
+
+    await service.registerAgreement(
+      42,
+      {
+        resolution_number: '007-2026',
+        start_date: '2026-06-01',
+        end_date: '2027-06-01',
+        responsables: [{ name: 'Juan Pérez', side: 'UNCP' }],
+      },
+      signedFile,
+      1,
+    );
+
+    expect(copyRel).toHaveBeenCalledWith(
+      'propuestas/2026/tmp-abc123/anexo.pdf',
+      '2026/007-2026/anexo.pdf',
+    );
+    expect(copyRel).toHaveBeenCalledWith(
+      'propuestas/2026/propuesta-42/anexo.pdf',
+      '2026/007-2026/anexo(1).pdf',
+    );
+    expect(txDocUpdate).toHaveBeenCalledWith({
+      where: { id: 102n },
+      data: expect.objectContaining({
+        file_path: '2026/007-2026/anexo(1).pdf',
+      }) as Record<string, unknown>,
+    });
+  });
+
+  it('paraleliza CopyObject hasta 8 y revierte todas las copias asentadas ante fallo parcial', async () => {
+    const manyDocs = Array.from({ length: 12 }, (_, i) => ({
+      id: BigInt(100 + i),
+      file_path: `propuestas/2026/propuesta-42/doc-${i}.pdf`,
+    }));
+    prismaDocsFindMany.mockResolvedValueOnce(manyDocs);
+
+    let active = 0;
+    let maxActive = 0;
+    copyRel.mockImplementation(async (oldPath: string) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      if (oldPath.endsWith('doc-3.pdf')) {
+        throw new Error('OBS CopyObject fallo parcial');
+      }
+    });
+
+    await expect(
+      service.registerAgreement(
+        42,
+        {
+          resolution_number: '007-2026',
+          start_date: '2026-06-01',
+          end_date: '2027-06-01',
+          responsables: [{ name: 'Juan Pérez', side: 'UNCP' }],
+        },
+        signedFile,
+        1,
+      ),
+    ).rejects.toThrow('OBS CopyObject fallo parcial');
+
+    expect(maxActive).toBeLessThanOrEqual(8);
+    expect(removeManyRel).toHaveBeenCalledTimes(1);
+    const rolledBack = (removeManyRel.mock.calls[0] as [string[]])[0];
+    expect(rolledBack.length).toBeGreaterThan(0);
+    expect(rolledBack).not.toContain('2026/007-2026/doc-3.pdf');
+    expect(removePrefix).not.toHaveBeenCalled();
   });
 });

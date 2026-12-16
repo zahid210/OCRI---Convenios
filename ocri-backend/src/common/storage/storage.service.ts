@@ -57,6 +57,49 @@ const S3_MAX_ATTEMPTS = 3;
 const S3_MAX_SOCKETS = 50;
 const S3_KEEPALIVE_MS = 30_000;
 
+/** Límite de concurrencia para operaciones S3 en paralelo (Copy/Head/Put). */
+export const S3_MAX_CONCURRENCY = 8;
+
+export type ConcurrencyResult<R> =
+  { status: 'fulfilled'; value: R } | { status: 'rejected'; reason: unknown };
+
+/**
+ * Ejecuta `worker` sobre `items` con concurrencia acotada (por defecto 8).
+ * Si `stopOnError` es true, deja de iniciar nuevos ítems tras el primer fallo
+ * pero espera a que terminen todos los ítems ya en vuelo para permitir un
+ * rollback completo sin dejar objetos huérfanos.
+ */
+export async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+  opts?: { stopOnError?: boolean },
+): Promise<Array<ConcurrencyResult<R>>> {
+  if (items.length === 0) return [];
+  const maxWorkers = Math.max(1, Math.min(limit, items.length));
+  const results = new Array<ConcurrencyResult<R>>(items.length);
+  let nextIndex = 0;
+  let failed = false;
+
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      if (opts?.stopOnError && failed) return;
+      const idx = nextIndex;
+      nextIndex += 1;
+      try {
+        const value = await worker(items[idx], idx);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason: unknown) {
+        failed = true;
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: maxWorkers }, () => runWorker()));
+  return results;
+}
+
 @Injectable()
 export class StorageService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StorageService.name);
@@ -148,6 +191,9 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       throw new Error('Ruta S3 inválida: contiene caracteres nulos.');
     }
     const segments = relPath.split('/').filter(Boolean);
+    if (segments.length === 0) {
+      throw new Error('Ruta S3 inválida: la ruta no puede estar vacía.');
+    }
     if (segments.some((seg) => seg === '.' || seg === '..')) {
       throw new Error('Ruta S3 inválida: no se permiten segmentos relativos.');
     }
@@ -362,8 +408,11 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
         )) as
           { Errors?: Array<{ Key?: string; Message?: string }> } | undefined;
         if (delResp?.Errors?.length) {
+          const summary = delResp.Errors.slice(0, 10)
+            .map((e) => `${e.Key ?? '?'} (${e.Message ?? 'error'})`)
+            .join(', ');
           this.logger.warn(
-            `removePrefix("${cleanDir}") tuvo ${delResp.Errors.length} error(es) parciales al eliminar objetos.`,
+            `removePrefix("${cleanDir}") tuvo ${delResp.Errors.length} error(es) parciales al eliminar objetos: ${summary}`,
           );
         }
       }
@@ -371,6 +420,102 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
         ? resp.NextContinuationToken
         : undefined;
     } while (continuationToken);
+  }
+
+  /**
+   * Elimina múltiples objetos en lote (`DeleteObjectsCommand`, bloques de 1000).
+   * Garantiza que toda clave pase por `keyFor()` (siempre dentro de `S3_PREFIX`
+   * y sin segmentos relativos) y reporta errores parciales sin abortar el resto.
+   */
+  async removeManyRel(relPaths: Iterable<string | null | undefined>): Promise<{
+    deleted: string[];
+    failed: Array<{ path: string; reason: string }>;
+  }> {
+    const c = this.cfg();
+    const expectedPrefix = c.prefix ? `${c.prefix}/` : '';
+    const uniquePaths = new Set<string>();
+    for (const p of relPaths) {
+      if (typeof p === 'string' && p.trim().length > 0) {
+        uniquePaths.add(p);
+      }
+    }
+    if (uniquePaths.size === 0) {
+      return { deleted: [], failed: [] };
+    }
+
+    const failed: Array<{ path: string; reason: string }> = [];
+    const keyToRel = new Map<string, string>();
+    const validKeys: string[] = [];
+
+    for (const relPath of uniquePaths) {
+      try {
+        const fullKey = this.keyFor(relPath);
+        if (expectedPrefix && !fullKey.startsWith(expectedPrefix)) {
+          failed.push({
+            path: relPath,
+            reason: 'Clave fuera del prefijo S3 permitido',
+          });
+          continue;
+        }
+        keyToRel.set(fullKey, relPath);
+        validKeys.push(fullKey);
+      } catch (err) {
+        failed.push({ path: relPath, reason: erroToString(err) });
+      }
+    }
+
+    const deleted: string[] = [];
+    for (let i = 0; i < validKeys.length; i += 1000) {
+      const batchKeys = validKeys.slice(i, i + 1000);
+      try {
+        const resp = (await this.s3().send(
+          new DeleteObjectsCommand({
+            Bucket: c.bucket,
+            Delete: {
+              Objects: batchKeys.map((Key) => ({ Key })),
+              Quiet: true,
+            },
+          }),
+        )) as
+          | {
+              Errors?: Array<{ Key?: string; Code?: string; Message?: string }>;
+            }
+          | undefined;
+
+        const batchFailedKeys = new Set<string>();
+        for (const errItem of resp?.Errors ?? []) {
+          if (errItem.Key) {
+            batchFailedKeys.add(errItem.Key);
+            failed.push({
+              path: keyToRel.get(errItem.Key) ?? errItem.Key,
+              reason: errItem.Message || errItem.Code || 'DeleteObjects error',
+            });
+          }
+        }
+        for (const key of batchKeys) {
+          if (!batchFailedKeys.has(key)) {
+            deleted.push(keyToRel.get(key) ?? key);
+          }
+        }
+      } catch (err) {
+        const reason = erroToString(err);
+        for (const key of batchKeys) {
+          failed.push({ path: keyToRel.get(key) ?? key, reason });
+        }
+      }
+    }
+
+    if (failed.length > 0) {
+      const detail = failed
+        .slice(0, 10)
+        .map((f) => `${f.path} (${f.reason})`)
+        .join(', ');
+      this.logger.warn(
+        `removeManyRel tuvo ${failed.length} error(es) parciales: ${detail}`,
+      );
+    }
+
+    return { deleted, failed };
   }
 
   /**
