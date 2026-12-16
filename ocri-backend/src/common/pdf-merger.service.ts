@@ -344,6 +344,11 @@ export class PdfMergerService {
     }
 
     const mergedBytes = await mergedPdf.save();
+    const mergedBuffer = Buffer.from(
+      mergedBytes.buffer,
+      mergedBytes.byteOffset,
+      mergedBytes.byteLength,
+    );
     const filename = 'expediente-tecnico.pdf';
     const subdir = agreementDir(tramiteCode, createdAt ?? null, agreementId);
     const existingExpedientePaths = documents
@@ -355,14 +360,10 @@ export class PdfMergerService {
         ? await this.storage.putUnique(
             subdir,
             filename,
-            Buffer.from(mergedBytes),
+            mergedBuffer,
             existingExpedientePaths,
           )
-        : await this.storage.putUnique(
-            subdir,
-            filename,
-            Buffer.from(mergedBytes),
-          );
+        : await this.storage.putUnique(subdir, filename, mergedBuffer);
 
     this.logger.log(
       `Expediente técnico generado: ${relPath} (${orderedDocs.length} documentos PDF fusionados, en parejas por opinión)`,
@@ -562,10 +563,10 @@ export class PdfMergerService {
       ? await this.storage.putUnique(
           subdir,
           filename,
-          Buffer.from(pdfBuffer),
+          pdfBuffer,
           opts.ignorePaths,
         )
-      : await this.storage.putUnique(subdir, filename, Buffer.from(pdfBuffer));
+      : await this.storage.putUnique(subdir, filename, pdfBuffer);
     this.logger.log(`Oficio de solicitud de opinión generado: ${relPath}`);
 
     return relPath;

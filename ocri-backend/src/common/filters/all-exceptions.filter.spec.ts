@@ -168,6 +168,35 @@ describe('AllExceptionsFilter', () => {
     }
   });
 
+  it('mapea timeouts y fallos transitorios de S3/OBS a 503 Service Unavailable sin filtrar detalles', () => {
+    const errors = [
+      Object.assign(new Error('Request timed out on obs.la-south-2'), {
+        name: 'TimeoutError',
+      }),
+      Object.assign(new Error('OBS busy'), {
+        name: 'ServiceUnavailable',
+        $metadata: { httpStatusCode: 503 },
+      }),
+      Object.assign(new Error('socket reset on otiuncp-files'), {
+        code: 'ECONNRESET',
+        $metadata: {},
+      }),
+    ];
+
+    for (const err of errors) {
+      const { host, status, json } = makeHost('POST', '/api/agreements');
+      filter.catch(err, host);
+
+      expect(status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+      expect(json).toHaveBeenCalledWith({
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        error: 'Service Unavailable',
+        message:
+          'El servicio de almacenamiento de documentos no está disponible temporalmente. Intente nuevamente.',
+      });
+    }
+  });
+
   it('devuelve 500 genérico para códigos Prisma no mapeados u otros errores', () => {
     const { host, status, json } = makeHost('GET', '/api/test');
     filter.catch(prismaError('P2099'), host);

@@ -90,6 +90,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
+    const storageMapped = this.mapStorageError(exception);
+    if (storageMapped) {
+      return storageMapped;
+    }
+
     // Error no controlado: no se filtra al cliente el mensaje interno.
     return {
       status: HttpStatus.INTERNAL_SERVER_ERROR,
@@ -236,6 +241,55 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return 'Un documento de entregable no puede asociarse simultáneamente a una opinión o adenda.';
     }
     return 'Los datos enviados incumplen una regla de integridad de la base de datos.';
+  }
+
+  /**
+   * Mapea fallos transitorios de conectividad/timeout del cliente S3/OBS a 503
+   * Service Unavailable sin exponer endpoint, bucket ni mensajes internos del SDK.
+   */
+  private mapStorageError(
+    exception: unknown,
+  ): { status: number; body: ErrorBody } | null {
+    if (!exception || typeof exception !== 'object') return null;
+    const err = exception as {
+      name?: string;
+      code?: string;
+      $metadata?: { httpStatusCode?: number };
+    };
+    const httpStatus = err.$metadata?.httpStatusCode;
+    const isTransientAwsStatus =
+      typeof httpStatus === 'number' &&
+      (httpStatus === 429 || httpStatus === 500 || httpStatus >= 502);
+    const isTransientName =
+      err.name === 'TimeoutError' ||
+      err.name === 'RequestTimeout' ||
+      err.name === 'ServiceUnavailable' ||
+      err.name === 'SlowDown' ||
+      err.name === 'NetworkingError';
+    const isTransientSocketCode =
+      err.code === 'ETIMEDOUT' ||
+      err.code === 'ECONNREFUSED' ||
+      err.code === 'ECONNRESET' ||
+      err.code === 'EAI_AGAIN' ||
+      err.code === 'ENOTFOUND';
+
+    if (
+      !isTransientAwsStatus &&
+      !isTransientName &&
+      !(isTransientSocketCode && err.$metadata !== undefined)
+    ) {
+      return null;
+    }
+
+    return {
+      status: HttpStatus.SERVICE_UNAVAILABLE,
+      body: {
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        error: 'Service Unavailable',
+        message:
+          'El servicio de almacenamiento de documentos no está disponible temporalmente. Intente nuevamente.',
+      },
+    };
   }
 
   private describe(exception: unknown): string {
